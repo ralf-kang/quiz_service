@@ -7,3 +7,8 @@ __pycache__/
 uvicorn_*.log
 .dockerignore
 .cicd-test-report.json
+# 개발용 Claude Code 설정 — 이미지에 들어가면 `claude -p` 가 cwd(/app) 에서 이걸
+# 자동 탐색해 어드바이저 페르소나/훅을 뒤집어쓰고 출제 프롬프트를 코딩 지시로
+# 오해하는 오염이 발생한다(app/services/llm.py 의 cwd 고정과 짝을 이루는 심층 방어).
+CLAUDE.md
+.claude/

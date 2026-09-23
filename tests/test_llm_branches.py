@@ -27,6 +27,12 @@ CI 게이트(run-tests.sh / pytest -q)에서 매번 확인한다.
   6. 토큰 분류: `sk-ant-` 로 시작하지 않는 토큰이 명시적 tuple 치환(2차 방어)만으로도
              가려지는지 `_claude_cli_passthrough` 를 통해 end-to-end 로 확인하고,
              tuple 치환 없이 정규식(_SK_ANT_RE)만으로는 못 잡는다는 대조군도 함께 둔다.
+  7. CLAUDE.md 오염 방지 cwd 고정 — subprocess.run 의 1차·재시도 양쪽 호출 모두
+             tempfile.gettempdir() 를 cwd 로 받는지 확인 (test_high2_* 안에서 함께
+             검증). 컨테이너의 /app 에 이 프로젝트 자체의 CLAUDE.md/.claude/ 가
+             COPY 돼 있어, cwd 를 안 고정하면 `claude -p` 가 그걸 자동 탐색해
+             어드바이저 페르소나 + 훅을 뒤집어쓰고 출제 프롬프트를 코딩 지시로
+             오해하는 확률적 오염이 있었다(운영 확인: 422 파싱 실패).
 
 격리 사고 및 수정 (재리뷰 후):
   컨테이너(docker-compose.yml 이 CLAUDE_CODE_OAUTH_TOKEN 을 주입)에서
@@ -47,8 +53,10 @@ CI 게이트(run-tests.sh / pytest -q)에서 매번 확인한다.
         일이 없도록 하는 마지막 방어선. 이 파일의 모든 테스트는 subprocess.run 을
         명시적으로 mock.patch 해야 하며, 안 하면 즉시 AssertionError.
 """
-import pytest
+import tempfile
 from unittest import mock
+
+import pytest
 
 from app.config import settings
 from app.services import auth as auth_mod
@@ -151,10 +159,12 @@ def test_high1_temperature_kept_for_supported_model():
 # ---------------------------------------------------------------------------
 def test_high2_retry_shares_deadline_with_first_attempt():
     captured_timeouts: list[float] = []
+    captured_cwds: list = []
     elapsed_before_retry = 850.0  # LLM_CLI_TIMEOUT(900) 에 근접한 경과 시간을 흉내
 
-    def _fake_subprocess_run(args, input=None, capture_output=None, text=None, timeout=None, env=None):
+    def _fake_subprocess_run(args, input=None, capture_output=None, text=None, timeout=None, env=None, cwd=None):
         captured_timeouts.append(timeout)
+        captured_cwds.append(cwd)
         if len(captured_timeouts) == 1:
             return _FakeCompletedProcess(returncode=1, stderr="boom: some failure detail")
         return _FakeCompletedProcess(returncode=0, stdout="RETRY_OK")
@@ -194,6 +204,17 @@ def test_high2_retry_shares_deadline_with_first_attempt():
         f"sum={elapsed_before_retry + retry_timeout}"
     )
 
+    # CLAUDE.md 오염 방지 cwd 고정 — 1차·재시도 양쪽 호출 모두 프로젝트 디렉터리가
+    # 아닌 임시 디렉터리(tempfile.gettempdir())를 cwd 로 받아야 한다. 빠지면
+    # /app(컨테이너) 이 cwd 가 되어 이 프로젝트의 CLAUDE.md/.claude/ 훅을 CLI 가
+    # 자동 탐색해 어드바이저 페르소나를 뒤집어쓰는 문제가 재발한다.
+    assert len(captured_cwds) == 2, f"captured_cwds={captured_cwds}"
+    first_cwd, retry_cwd = captured_cwds
+    expected_cwd = tempfile.gettempdir()
+    assert first_cwd == expected_cwd, f"first_cwd={first_cwd!r} expected={expected_cwd!r}"
+    assert retry_cwd == expected_cwd, f"retry_cwd={retry_cwd!r} expected={expected_cwd!r}"
+    assert first_cwd is not None and retry_cwd is not None, "cwd 가 None 이면 CLI 가 부모 cwd(/app) 를 물려받는다"
+
 
 # ---------------------------------------------------------------------------
 # 4. MED-1: nonzero 실패 시 stderr 원문이 사용자 메시지로 새지 않음
@@ -204,7 +225,7 @@ def test_med1_nonzero_stderr_not_leaked_to_user():
         "10.0.0.5:5432/webservice_db is unreachable, host=internal-db-01.corp.local"
     )
 
-    def _fake_subprocess_run_always_fail(args, input=None, capture_output=None, text=None, timeout=None, env=None):
+    def _fake_subprocess_run_always_fail(args, input=None, capture_output=None, text=None, timeout=None, env=None, cwd=None):
         return _FakeCompletedProcess(returncode=7, stderr=sensitive_stderr)
 
     with mock.patch("subprocess.run", side_effect=_fake_subprocess_run_always_fail), \
@@ -262,7 +283,7 @@ def test_non_sk_ant_token_redacted_end_to_end():
     non_prefixed_token = "plain-oauth-token-without-skant-prefix-12345"  # sk-ant- 로 시작 안 함
     stderr_leaking_token = f"auth rejected for token={non_prefixed_token} (check credentials)"
 
-    def _fake_subprocess_run(args, input=None, capture_output=None, text=None, timeout=None, env=None):
+    def _fake_subprocess_run(args, input=None, capture_output=None, text=None, timeout=None, env=None, cwd=None):
         return _FakeCompletedProcess(returncode=9, stderr=stderr_leaking_token)
 
     with mock.patch("subprocess.run", side_effect=_fake_subprocess_run), \

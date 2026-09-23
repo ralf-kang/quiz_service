@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from typing import Optional
 
@@ -117,6 +118,27 @@ def _claude_cli_passthrough(
     env.pop("ANTHROPIC_API_KEY", None)
     env.setdefault("CI", "1")  # 일부 CLI 가 비대화형 출력으로 전환
 
+    # cwd 고정: `claude -p` 는 cwd 에서 위로 올라가며 CLAUDE.md 를 자동 탐색하고
+    # .claude/settings.json 의 훅(UserPromptSubmit 등)도 로드한다. Dockerfile 의
+    # `COPY . .` 로 이 프로젝트 자체의 CLAUDE.md/.claude/(어드바이저 라우팅 룰북 +
+    # 훅)가 /app 에 그대로 들어가 있고, 이 프로세스가 부모 uvicorn 의 cwd(/app)를
+    # 물려받으므로 CLI 가 "나는 어드바이저다" 페르소나 + 훅을 뒤집어쓴다. 매번은
+    # 아니지만(운영 확인: 정상 2회 후 1회 오염) 출제 프롬프트를 코딩 작업 지시로
+    # 오해해 문항 JSON 대신 메타 분석을 반환하는 확률적 오염이 발생했다(422 파싱
+    # 실패). 이 호출 경로는 프롬프트를 stdin 으로만 받고 도구 사용이 없는
+    # 1-turn 호출이라 /app 가 전혀 필요 없다 — 프로젝트와 무관한 임시 디렉터리로
+    # cwd 를 고정해 CLAUDE.md 탐색 경로 자체를 끊는다.
+    # `--bare` 는 쓰지 않는다: CLAUDE.md 자동탐색은 꺼지지만 OAuth/keychain 인증을
+    # 완전히 무시하고 ANTHROPIC_API_KEY/apiKeyHelper 만 허용하므로, 구독 OAuth
+    # 토큰(CLAUDE_CODE_OAUTH_TOKEN)을 쓰는 이 서비스의 인증 방식과 정면 충돌한다.
+    cli_cwd = tempfile.gettempdir()
+    if not (os.path.isdir(cli_cwd) and os.access(cli_cwd, os.W_OK)):
+        logger.warning(
+            "CLI 패스스루용 임시 cwd(%s) 를 쓸 수 없어 cwd 지정 없이 진행합니다 "
+            "(CLAUDE.md 자동탐색 오염 방어가 비활성화됨).", cli_cwd,
+        )
+        cli_cwd = None
+
     t0 = time.monotonic()
 
     def _run(args):
@@ -129,6 +151,7 @@ def _claude_cli_passthrough(
                 text=True,
                 timeout=timeout,
                 env=env,
+                cwd=cli_cwd,
             )
             return proc, False, None
         except subprocess.TimeoutExpired:
