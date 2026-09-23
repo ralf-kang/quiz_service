@@ -928,6 +928,25 @@ button.is-counting.overrun::before { background: rgba(255,255,255,0.25); }
   z-index: 5;
 }
 
+/* === 모바일 응시 앱 UI — 기본 상태(폭 무관) ===
+   #mobile-solve-panel 는 데스크톱의 실제 #questions/#board-empty/#session-banner 를 담는 컨테이너라
+   항상 보여야 한다. 나머지(탭바·진행률·페이저·결과/추가출제/오답노트 패널)는 데스크톱에서 절대
+   나타나면 안 되므로 폭과 무관하게 기본 display:none 으로 잠그고, ≤768px 미디어쿼리에서만 연다.
+   (주의: [hidden] 속성의 브라우저 기본 우선순위는 낮으므로, 아래처럼 미디어쿼리 안에서 id 선택자로
+   다시 덮어써야 hidden 토글이 실제로 반영된다 — 이 파일의 .modal[hidden]/.sidebar-backdrop[hidden]
+   과 동일한 패턴.) */
+#mobile-solve-panel { display: block; }
+.mobile-tabbar,
+#mobile-progress,
+#mobile-pager,
+#mobile-results,
+#mobile-generate,
+#mobile-wrong,
+.mobile-empty-actions,
+.mobile-gen-wait {
+  display: none;
+}
+
 /* === Hamburger / Sidebar drawer (모바일 전용) === */
 .nav-toggle {
   display: none;
@@ -1029,13 +1048,16 @@ body.nav-open { overflow: hidden; }
     flex-wrap: wrap;
   }
 
-  /* 터치 영역 44x44 보장 */
+  /* 터치 영역 44x44 보장.
+     .wrong-toolbar .seg-btn 는 "aside button" 로 데스크톱 사이드바 인스턴스만 커버되고, 동일 마크업이
+     또 있는 #mobile-wrong(오답노트 탭의 주 컨트롤)의 인스턴스는 aside 밖이라 빠져 있었다(reviewer MED-3). */
   .q-card .actions button,
   .modal-actions button,
   .user-bar button,
   aside button,
   .session-card,
-  .wrong-card .actions button {
+  .wrong-card .actions button,
+  .wrong-toolbar .seg-btn {
     min-height: 44px;
     touch-action: manipulation;
   }
@@ -1058,6 +1080,216 @@ body.nav-open { overflow: hidden; }
   .dashboard { padding: 10px 12px; }
   .q-card { padding: 12px; }
   .passage-block { padding: 10px 12px; font-size: 12px; }
+
+  /* === 모바일 응시 앱 UI (풀기/결과/추가출제/오답노트) ===
+     이 블록 밖(768px 초과)에서는 위쪽 베이스 규칙(#mobile-solve-panel 를 제외한 전부 display:none)이
+     그대로 적용되어 데스크톱 "저작 콘솔" 레이아웃은 전혀 영향받지 않는다. */
+
+  /* 지문 — 접히는 대신 자체 스크롤 (보기 선택 영역이 화면 밖으로 밀려나지 않도록).
+     white-space:pre-wrap 은 공백에서만 줄바꿈하므로 URL·긴 식별자 같은 끊기지 않는 토큰이 있으면
+     그 자체로 페이지 가로 스크롤을 유발할 수 있다 — overflow-x:auto 로 이 컨테이너 안에서만
+     가두고(자체 스크롤 컨테이너 원칙), stem 은 overflow-wrap 으로 긴 토큰 자체를 강제 개행한다. */
+  .passage-block { max-height: 32vh; overflow-y: auto; overflow-x: auto; }
+  .q-card .stem { overflow-wrap: anywhere; }
+
+  /* 안전망 — 개별 컨테이너의 overflow-wrap/overflow-x 로 끊기지 않는 토큰을 다 잡아냈다는 보장이
+     없으므로(reviewer MED-4), 페이지 자체가 옆으로 스크롤되는 것만은 마지막 방어선으로 차단한다.
+     각 컨테이너의 auto-scroll 은 그대로 유지 — 여긴 body 레벨의 스크롤만 막는다. */
+  body { overflow-x: hidden; }
+
+  /* "풀기" 탭이 아닐 때 대시보드를 숨겨 탭 내용이 화면 위쪽을 온전히 쓰게 한다(reviewer MED-1).
+     applyMobileTab() 이 토글 — #dashboard/#scope-dashboard 자체의 desktop [hidden] 로직과는
+     별개의 클래스라서 서로 간섭하지 않는다(예: scope-dashboard 는 테스트 타입 선택 여부로 hidden 을
+     따로 관리). */
+  .mobile-dash-collapsed { display: none; }
+
+  /* --tabbar-h 는 app.js 의 ResizeObserver 가 .mobile-tabbar 의 실측 offsetHeight 를
+     documentElement 인라인 스타일로 덮어쓴다(safe-area·Android 글꼴 확대 등 실기기 편차를
+     "손 계산" 대신 "브라우저가 보고한 값"으로 대체 — 2026-09-23 reviewer 조건부 승인 사항).
+     아래 :root 선언은 ResizeObserver 미지원 브라우저·JS 로드 전 짧은 순간을 위한 폴백일 뿐이고,
+     각 소비처에도 var(--tabbar-h, 57px) 형태로 2차 폴백을 둔다(변수가 정의 안 된 상태에서
+     bottom:auto 로 조용히 깨지는 것 방지, LOW-6). --pager-h 는 실측 갱신 대상이 아니라(페이저는
+     safe-area 영향을 안 받는 고정 높이) 그대로 상수.
+     - 탭바(.mobile-tabbar) 폴백 계산: border-top 1px + padding-top 4px + .tab-btn min-height 48px
+       + padding-bottom(4px + safe-area) = 57px + safe-area
+     - 페이저(#mobile-pager): border-top 1px + padding 8px×2 + .mp-nav min-height 44px = 61px */
+  :root {
+    --tabbar-h: calc(57px + env(safe-area-inset-bottom));
+    --pager-h: 61px;
+  }
+
+  /* 고정 하단 바(탭바+페이저) 만큼 스크롤 영역 하단 여백 확보 — 마지막 문항 액션 버튼이 가려지지 않게.
+     16px 버퍼가 페이저의 +2px 슬랙(아래 #mobile-pager)도 충분히 흡수한다. */
+  article#board {
+    padding-bottom: calc(var(--tabbar-h, 57px) + var(--pager-h, 61px) + 16px);
+  }
+
+  /* "풀기" 패널은 기본이 display:block(항상 켜짐) 이므로, 다른 탭이 활성화됐을 때만
+     hidden 속성으로 꺼야 한다 — id 선택자 + [hidden] 로 위 기본 규칙보다 우선하게 만든다. */
+  #mobile-solve-panel[hidden] { display: none; }
+
+  /* 나머지 3개 탭 패널은 기본이 display:none(베이스 규칙, 934-940줄 부근) 이므로 반대 방향 —
+     hidden 이 없을 때만 연다. 이 규칙이 빠지면 applyMobileTab() 이 [hidden] 만 토글해도
+     display:none 이 그대로 남아 탭을 눌러도 빈 화면만 보인다(HIGH-1, 2026-09-23 reviewer 지적). */
+  #mobile-results:not([hidden]),
+  #mobile-generate:not([hidden]),
+  #mobile-wrong:not([hidden]) {
+    display: block;
+  }
+
+  /* --- 하단 탭바 (4개 영역, 항상 노출) --- */
+  .mobile-tabbar {
+    display: flex;
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 30;                 /* backdrop(49)·drawer(50)·modal(100) 보다 낮게 — 서랍 열림 시 backdrop 이 덮는다 */
+    background: #1f2937;
+    border-top: 1px solid #374151;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+  }
+  .mobile-tabbar .tab-btn {
+    flex: 1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px;
+    min-height: 48px;
+    padding: 4px 2px;
+    background: transparent; border: none; border-radius: 6px;
+    color: #9ca3af; font: inherit; font-size: 10px;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-tabbar .tab-btn .tab-icon { font-size: 18px; line-height: 1; }
+  .mobile-tabbar .tab-btn.active { color: #60a5fa; background: rgba(96,165,250,0.12); }
+
+  /* --- 진행률 헤더 (상단 도트 + N/전체) --- */
+  #mobile-progress:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 6px 2px;
+  }
+  .mp-dots {
+    display: flex; gap: 4px;
+    overflow-x: auto;             /* 문항 수가 많아도 이 안에서만 가로 스크롤 — 페이지 전체는 스크롤 안 됨 */
+    max-width: 75%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mp-dot {
+    flex: 0 0 auto;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #d1d5db;
+  }
+  .mp-dot.on { background: #2563eb; width: 9px; height: 9px; }
+  .mp-count { font-size: 12px; color: #6b7280; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* --- 하단 페이저 (이전/다음, 탭바 바로 위에 얹힘) --- */
+  #mobile-pager:not([hidden]) {
+    display: flex;
+    position: fixed;
+    left: 0; right: 0;
+    bottom: calc(var(--tabbar-h, 57px) + 2px);  /* 탭바 실측 높이 + 슬랙 2px — 단일 출처, style.css 상단 참조 */
+    z-index: 25;
+    align-items: center; gap: 8px;
+    padding: 8px 12px;
+    background: rgba(255,255,255,0.97);
+    border-top: 1px solid #e5e7eb;
+    backdrop-filter: blur(4px);
+  }
+  .mp-nav {
+    flex: 1;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
+    background: #f3f4f6;
+    font: inherit; font-size: 13px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .mp-nav:disabled { opacity: 0.45; cursor: not-allowed; }
+  #mobile-pager .mp-count { flex: 0 0 auto; min-width: 52px; text-align: center; }
+
+  /* --- 문항 페이지네이션: #questions 의 실제 카드를 재사용, 현재 페이지만 표시 --- */
+  #questions .q-card { display: none; }
+  #questions .q-card.mobile-current { display: block; }
+  #questions .q-group { display: none; }
+  #questions .q-group.mobile-current-group { display: block; }
+
+  /* --- "풀기" 빈 상태 진입점 (세션 없음) --- */
+  .mobile-empty-actions {
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+    margin-top: 16px;
+  }
+  .mobile-empty-actions button {
+    min-height: 44px; padding: 8px 14px;
+    border-radius: 6px; border: 1px solid #93c5fd;
+    background: #eff6ff; color: #1d4ed8;
+    font: inherit; font-size: 13px; cursor: pointer;
+  }
+
+  /* --- 패널 공통 헤더 (결과/추가출제/오답노트) --- */
+  .mobile-panel-head {
+    display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .mobile-panel-head strong { font-size: 15px; }
+
+  /* --- 결과 탭 --- */
+  .mobile-results-list { display: flex; flex-direction: column; gap: 8px; }
+  .mobile-result-row {
+    border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px;
+    background: white;
+  }
+  .mr-stem { font-size: 13px; font-weight: 600; margin-bottom: 8px; line-height: 1.4; overflow-wrap: anywhere; }
+  .mr-explain {
+    min-height: 44px; padding: 6px 12px;
+    border-radius: 6px; border: 1px solid #fde68a; background: #fef3c7;
+    font: inherit; font-size: 12px; cursor: pointer;
+  }
+  /* .mr-feedback 는 .feedback 클래스도 함께 달고 있지만(JS 에서 wrong 만 토글), 데스크톱의
+     `.q-card .feedback` 규칙은 .q-card 자손에만 걸리므로 여기선 적용되지 않는다 — 색상은 직접 부여. */
+  .mr-feedback:not([hidden]) {
+    margin-top: 10px; padding: 10px; border-radius: 4px;
+    border-left: 3px solid #2563eb; background: #eff6ff;
+  }
+  .mr-feedback.wrong:not([hidden]) { border-left-color: #dc2626; background: #fef2f2; }
+
+  /* --- 추가 출제 탭 ---
+     blocked/form 은 같은 부모(#mobile-generate) 안에서 hidden 속성으로 서로 배타적으로 토글되므로
+     (renderMobileGeneratePanel()), 여기서도 :not([hidden]) 로 명시해야 한다 — 안 그러면 author 규칙이
+     UA 기본 [hidden]{display:none} 보다 항상 우선해 버려(출처 우선순위상 author > UA, specificity 는
+     동률이라도) hidden 이 걸린 채로도 display:flex 가 이겨 두 블록이 동시에 보이는 버그가 생긴다. */
+  .mobile-gen-blocked:not([hidden]) { display: block; text-align: center; padding: 24px 8px; }
+  .mobile-gen-blocked button {
+    min-height: 44px; padding: 8px 16px; margin-top: 8px;
+    border-radius: 6px; border: 1px solid #1d4ed8; background: #2563eb; color: white;
+    font: inherit; cursor: pointer;
+  }
+  .mobile-gen-form:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
+  .mobile-gen-form label { font-size: 12px; color: #4b5563; }
+  .mobile-gen-form input, .mobile-gen-form select {
+    width: 100%; margin-top: 4px; padding: 8px; font: inherit;
+    border: 1px solid #d1d5db; border-radius: 4px;
+  }
+  .mobile-gen-form button {
+    min-height: 44px; margin-top: 4px; padding: 10px;
+    border-radius: 6px; border: 1px solid #1d4ed8; background: #2563eb; color: white;
+    font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .mobile-gen-wait:not([hidden]) {
+    display: flex; align-items: center; gap: 8px;
+    padding: 14px 12px; border-radius: 8px;
+    background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a;
+    font-size: 13px; line-height: 1.5;
+  }
+  .mobile-gen-wait .mini-spinner {
+    width: 14px; height: 14px; flex: 0 0 auto;
+    border: 2px solid rgba(37,99,235,0.25); border-top-color: #2563eb;
+    border-radius: 50%; animation: spin 0.9s linear infinite;
+  }
 }
 
 /* 소형 모바일: ≤480px */

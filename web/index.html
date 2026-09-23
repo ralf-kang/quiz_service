@@ -198,13 +198,94 @@
         <div id="scope-grid" class="scope-grid"></div>
       </section>
 
-      <div class="empty" id="board-empty">
-        ① 로그인 → ② 테스트 타입 선택 → ③ 강의노트 업로드 → 출제하기 순서로 진행하세요.
+      <!-- 모바일 "풀기" 탭 = 데스크톱과 동일한 #questions 를 그대로 재사용 (렌더 로직 중복 없음).
+           #mobile-progress/#mobile-pager 는 ≤768px 에서만 표시되는 페이지네이션 UI. -->
+      <div id="mobile-solve-panel" role="tabpanel">
+        <div id="mobile-progress" class="mobile-progress" hidden>
+          <div id="mobile-progress-dots" class="mp-dots"></div>
+          <div id="mobile-progress-count" class="mp-count"></div>
+        </div>
+        <div class="empty" id="board-empty">
+          ① 로그인 → ② 테스트 타입 선택 → ③ 강의노트 업로드 → 출제하기 순서로 진행하세요.
+          <div class="mobile-empty-actions">
+            <button type="button" id="mobile-empty-resume">↻ 최근 세션 이어풀기</button>
+            <button type="button" id="mobile-empty-generate">＋ 새로 출제</button>
+          </div>
+        </div>
+        <div id="session-banner" class="session-banner" hidden></div>
+        <div id="questions"></div>
+        <div id="mobile-pager" class="mobile-pager" hidden>
+          <button type="button" id="mobile-prev" class="mp-nav">◀ 이전</button>
+          <span id="mobile-pager-count" class="mp-count"></span>
+          <button type="button" id="mobile-next" class="mp-nav">다음 ▶</button>
+        </div>
       </div>
-      <div id="session-banner" class="session-banner" hidden></div>
-      <div id="questions"></div>
+
+      <!-- 모바일 "결과" 탭 — 데스크톱에는 노출되지 않음(항상 display:none). -->
+      <section id="mobile-results" class="mobile-panel" role="tabpanel" hidden>
+        <div class="mobile-panel-head">
+          <strong>✅ 결과</strong>
+          <span id="mobile-results-score" class="hint">진행 중인 세션이 없습니다.</span>
+        </div>
+        <div id="mobile-results-list" class="mobile-results-list"></div>
+      </section>
+
+      <!-- 모바일 "추가 출제" 탭 — 문항 수·난이도만 축약, 실제 출제는 기존 generate() 재사용. -->
+      <section id="mobile-generate" class="mobile-panel" role="tabpanel" hidden>
+        <div class="mobile-panel-head"><strong>➕ 추가 출제</strong></div>
+        <div id="mobile-gen-wait" class="mobile-gen-wait" hidden>
+          <span class="mini-spinner"></span>
+          <span id="mobile-gen-wait-text"></span>
+        </div>
+        <div id="mobile-generate-blocked" class="mobile-gen-blocked" hidden>
+          <p class="hint">먼저 로그인 → 테스트 타입 선택 → 강의노트 체크가 필요합니다.</p>
+          <button type="button" id="mobile-generate-open-drawer">① 메뉴 열기</button>
+        </div>
+        <div id="mobile-generate-form" class="mobile-gen-form" hidden>
+          <label>문항 수
+            <input type="number" id="mobile-gen-n" min="1" max="20" value="5" />
+          </label>
+          <label>난이도
+            <select id="mobile-gen-difficulty">
+              <option value="하">하 — 기본 개념 확인 위주</option>
+              <option value="중" selected>중 — 표준 응시 난이도</option>
+              <option value="상">상 — 50문장+ 지문</option>
+              <option value="최상">최상 — 70문장+ 지문</option>
+            </select>
+          </label>
+          <button type="button" id="mobile-gen-btn" class="primary">출제하기</button>
+        </div>
+      </section>
+
+      <!-- 모바일 "오답노트" 탭 — 사이드바 약점 노트와 동일 데이터(state.wrongCache)를 공유 렌더. -->
+      <section id="mobile-wrong" class="mobile-panel" role="tabpanel" hidden>
+        <div class="mobile-panel-head"><strong>⚠️ 오답노트</strong></div>
+        <div id="mobile-wrong-summary" class="wrong-summary"></div>
+        <div class="wrong-toolbar">
+          <button type="button" class="seg-btn active" data-sort="recent">최근 오답</button>
+          <button type="button" class="seg-btn" data-sort="mastery">마스터리 낮은 순</button>
+        </div>
+        <div id="mobile-wrong-list" class="wrong-cards"></div>
+      </section>
     </article>
   </main>
+
+  <!-- 모바일 하단 탭바 (≤768px 전용) — 패널을 전환하는 탭이므로 breadcrumb 용 aria-current 대신
+       표준 탭 패턴(role=tablist/tab + aria-selected) 사용. aria-controls 는 각 탭이 여는 패널 id. -->
+  <nav id="mobile-tabbar" class="mobile-tabbar" aria-label="모바일 메뉴" role="tablist">
+    <button type="button" class="tab-btn active" data-tab="solve" role="tab" aria-selected="true" aria-controls="mobile-solve-panel">
+      <span class="tab-icon">📝</span><span class="tab-label">풀기</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="results" role="tab" aria-selected="false" aria-controls="mobile-results">
+      <span class="tab-icon">✅</span><span class="tab-label">결과</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="generate" role="tab" aria-selected="false" aria-controls="mobile-generate">
+      <span class="tab-icon">➕</span><span class="tab-label">추가 출제</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="wrong" role="tab" aria-selected="false" aria-controls="mobile-wrong">
+      <span class="tab-icon">⚠️</span><span class="tab-label">오답노트</span>
+    </button>
+  </nav>
 
   <!-- Claude 인증 모달 -->
   <div id="auth-modal" class="modal" hidden>

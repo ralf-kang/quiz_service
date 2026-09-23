@@ -5,13 +5,18 @@ const LS_STYLES  = "quiz_known_styles";
 const LS_OPTS    = "quiz_gen_options";   // 직전 출제 옵션 (n, mcq, short, selectedStyles, extra)
 const LS_TIMING  = "quiz_gen_timing";    // 직전 출제 소요시간 추정 학습 (지수이동평균)
 
-// 기본 시간 가정 (모드별, 문항당 초). 실측이 누적되면 이걸로 갱신.
+// 기본 시간 가정 (모드별, 문항당 초). 실측이 누적되면 이걸로 갱신(지수이동평균, saveTimingSample).
+// ⚠️ 이 값은 버튼에 붙는 진행률 배지(카운트다운)의 "추정치"일 뿐이다 — 실제 요청을 중단시키는
+//    타임아웃/AbortController 는 프런트 어디에도 없다(fetch 는 무기한 대기). 2026-09-23 백엔드 실측
+//    (출제 1회 97/115/143/169초, 최악 600초+)이 구 기본값(cli:18)을 크게 초과해 "실패한 것처럼" 보이는
+//    문제가 보고되어 상향 + overrun 문구를 "정상 진행 중" 톤으로 변경했다. 백엔드 LLM_CLI_TIMEOUT 도
+//    900초로 별도 상향 중(이 상수와는 무관 — 이 상수를 아무리 바꿔도 백엔드 타임아웃엔 영향 없음).
 const GEN_TIMING_DEFAULT = {
   base_sec: 8,             // 그라운드 (네트워크/JSON 검증 등 고정 비용)
   per_question_sec: {
-    "cli":    18,          // claude CLI 패스스루 (느림)
+    "cli":    30,          // claude CLI 패스스루 (느림, 실측 상 최대 600초+ 까지도 관측됨)
     "api":    7,           // Anthropic API 직접
-    "기출":   28,          // 기출 스타일은 지문 생성 때문에 더 김 (보너스)
+    "기출":   36,          // 기출 스타일은 지문 생성 때문에 더 김 (보너스)
   },
 };
 
@@ -51,8 +56,10 @@ function estimateGenSec(n, isPastexam, difficulty) {
 }
 
 // === 카운트다운 — 클릭한 버튼 자체에 인라인 표시 ===
+// etaSec 는 "추정치"다. 실제 요청은 이 값과 무관하게 끝까지 진행된다(중단 없음) — overrun 은
+// "실패"가 아니라 "추정보다 오래 걸리는 중"을 의미하므로 문구도 그렇게 표시한다.
 let _genTimer = null;
-function startGenProgress(buttonEl, baseLabel, etaSec) {
+function startGenProgress(buttonEl, baseLabel, etaSec, onTick) {
   if (!buttonEl) return null;
   buttonEl.classList.add("is-counting");
   buttonEl.classList.remove("overrun");
@@ -62,7 +69,7 @@ function startGenProgress(buttonEl, baseLabel, etaSec) {
     if (overrunSec > 0) {
       buttonEl.classList.add("overrun");
       buttonEl.innerHTML =
-        `<span class="label-inline"><span class="mini-spinner"></span> ${escapeHTML(baseLabel)} · 예상 +${overrunSec}초 초과</span>`;
+        `<span class="label-inline"><span class="mini-spinner"></span> ${escapeHTML(baseLabel)} · ${overrunSec}초 초과 — 정상 진행 중(최대 수 분)</span>`;
     } else {
       buttonEl.innerHTML =
         `<span class="label-inline"><span class="mini-spinner"></span> ${escapeHTML(baseLabel)} · ${remain}초 남음</span>`;
@@ -81,6 +88,9 @@ function startGenProgress(buttonEl, baseLabel, etaSec) {
     else {
       buttonEl.style.setProperty("--gen-pct", "100%");
       render(0, Math.ceil(-remain));
+    }
+    if (typeof onTick === "function") {
+      try { onTick(elapsed, remain); } catch (_) {}
     }
   }, 300);
   return { t0, buttonEl };
@@ -181,6 +191,9 @@ const state = {
   wrongSort: "recent",                   // "recent" | "mastery"
   wrongCache: { items: [], topics: [] },
   scopeCache: null,                      // 마지막 scope-dashboard 응답 (커버리지 위젯용)
+  // === 모바일 탭 UI 상태 (데스크톱에서는 CSS 로만 무효화되므로 값 자체는 항상 유지돼도 무해) ===
+  mobileTab: "solve",                    // "solve" | "results" | "generate" | "wrong"
+  mobilePageIndex: 0,                    // #questions 내 .q-card 기준 0-based 현재 페이지
 };
 
 // 직전 출제 옵션 복원 (페이지 로드 / 테스트 타입 전환 무관 — 항상 유지)
@@ -257,15 +270,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     state.historyFilter = ev.target.value.trim().toLowerCase();
     renderHistoryPanel();
   });
-  // 약점 노트 정렬 토글
+  // 약점 노트 정렬 토글 — 데스크톱 사이드바 + 모바일 "오답노트" 탭, 동일 선택자로 한 번에 바인딩
+  // (두 군데 모두 `.wrong-toolbar .seg-btn[data-sort]` 마크업을 쓰므로 별도 분기 불필요)
   $$(".wrong-toolbar .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.wrongSort = btn.dataset.sort || "recent";
-      $$(".wrong-toolbar .seg-btn").forEach((b) =>
-        b.classList.toggle("active", b === btn)
-      );
-      renderWrongNotes();
-    });
+    btn.addEventListener("click", () => setWrongSort(btn.dataset.sort || "recent"));
   });
 
   $("#claude-login").addEventListener("click", onClaudeLoginClick);
@@ -274,8 +282,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("#auth-logout").addEventListener("click", logoutAuth);
   $$("#auth-modal [data-close]").forEach((el) => el.addEventListener("click", closeAuthModal));
 
-  // 모바일 사이드바 드로어
+  // 모바일 사이드바 드로어 + 하단 탭바
   setupMobileNav();
+  setupMobileTabs();
+  setupTabbarHeightObserver();
 
   await refreshAuthStatus();
   // 로그인 상태 복원은 명시 [로그인] 버튼으로 (자동 로그인하지 않음)
@@ -311,6 +321,313 @@ function setupMobileNav() {
   }
 }
 
+// === 모바일 하단 탭바 (풀기 / 결과 / 추가 출제 / 오답노트) ===
+// 4개 패널은 CSS 로만 노출이 갈린다(데스크톱: #mobile-solve-panel 만 항상 표시, 나머지 3개는
+// 폭과 무관하게 display:none 고정 — style.css 참조). 그래서 이 함수는 뷰포트를 검사하지 않고
+// 항상 동일하게 동작해도 안전하다(데스크톱에서 호출돼도 시각적으로 아무 효과가 없다).
+function setupMobileTabs() {
+  $$(".mobile-tabbar .tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyMobileTab(btn.dataset.tab));
+  });
+  $("#mobile-prev")?.addEventListener("click", () => goMobilePage(-1));
+  $("#mobile-next")?.addEventListener("click", (ev) => {
+    if (ev.currentTarget.dataset.mode === "finish") applyMobileTab("results");
+    else goMobilePage(1);
+  });
+  $("#mobile-empty-resume")?.addEventListener("click", () => {
+    const all = flattenSessions();
+    if (all.length) loadSession(all[0].id);
+    else alert("아직 이어풀 세션이 없습니다. [추가 출제] 탭에서 새로 출제하세요.");
+  });
+  $("#mobile-empty-generate")?.addEventListener("click", () => applyMobileTab("generate"));
+  $("#mobile-generate-open-drawer")?.addEventListener("click", () => toggleMobileNav(true));
+  $("#mobile-gen-btn")?.addEventListener("click", onMobileGenerateClick);
+  applyMobileTab("solve"); // 초기 버튼 active 상태 동기화 (데스크톱에서도 무해)
+}
+
+// --tabbar-h 를 "박스모델 손 계산값"이 아니라 브라우저가 실제로 보고하는 .mobile-tabbar 높이로
+// 갱신한다(safe-area 반영은 물론, Android 글꼴 확대로 .tab-btn 내용이 min-height 48px 를 넘겨
+// 탭바가 커지는 경우까지 자동으로 따라간다 — 2026-09-23 reviewer 조건부 승인 사항).
+// CSS 의 :root { --tabbar-h: calc(57px + env(...)) } 는 ResizeObserver 미지원 브라우저나
+// 이 콜백이 아직 한 번도 안 돈 순간을 위한 폴백으로 그대로 남겨둔다.
+function setupTabbarHeightObserver() {
+  const tabbar = document.querySelector(".mobile-tabbar");
+  if (!tabbar || !("ResizeObserver" in window)) return;
+  const applyHeight = () => {
+    const h = tabbar.offsetHeight;
+    // 데스크톱(≤768px 미디어쿼리 밖)에서는 .mobile-tabbar 가 display:none 이라 offsetHeight 가
+    // 0 이다 — 0 을 그대로 쓰면 페이저가 화면 바닥에 붙어 탭바와 겹친다. 0 이면 아무것도 하지
+    // 않고 마지막으로 알려진(또는 CSS 폴백) 값을 그대로 둔다 — 데스크톱에서는 이 변수를 쓰는
+    // 규칙 자체가 전부 ≤768px 미디어쿼리 안에 있어 무해하고, 모바일 폭으로 돌아오면 이 콜백이
+    // 다시 실측값으로 갱신한다.
+    if (h > 0) document.documentElement.style.setProperty("--tabbar-h", h + "px");
+  };
+  new ResizeObserver(applyHeight).observe(tabbar);
+  applyHeight(); // 초기 1회 (ResizeObserver 콜백은 관찰 시작 후 비동기로 도착하므로)
+}
+
+// "풀기" 탭에서 대시보드를 접을지 판정한다 — applyMobileTab() 뿐 아니라 board-empty 표시 상태가
+// 바뀌는 지점(renderQuestions, 세션 배너 닫기, 로그아웃)에서도 다시 불러야 탭을 다시 누르지
+// 않아도 즉시 반영된다(reviewer NEW-1, ②안: 세션 진행 중일 때만 접기로 확정).
+// "풀기" 탭에 실제로 화면에 보여줄 내용이 있는지 — board-empty 표시 상태(computed style, 인라인
+// style.display 뿐 아니라 향후 CSS 클래스로 토글해도 동일하게 잡힘) **또는** state.questions
+// 개수, 둘 중 하나라도 "있음"이면 있다고 본다(OR). 전수 확인(app.js 내 #board-empty 대입 지점
+// 4곳 — logout, 세션배너 닫기, renderQuestions, explainWrongQuestion): 모두 "block"/"none" 두
+// 값만 쓰고 항상 state.questions 변경과 짝을 맞춰 갱신되므로 두 신호가 상충하는 경우는 없다.
+// 단 하나의 예외: explainWrongQuestion() 은 #questions 에 단일 카드를 직접 그리면서 board-empty
+// 만 "none" 으로 바꾸고 state.questions 는 건드리지 않는다(오답노트에서 진행 중 세션 없이 바로
+// 열었다면 state.questions 는 여전히 빈 배열). display 신호만 썼다면 이 경우도 맞았겠지만,
+// state.questions 신호까지 OR 로 겹쳐 두면 "인라인 style 하나에만 의존"하는 취약점 자체를
+// 없앤다 — 둘 중 한쪽이 미래에 다른 값으로 바뀌어도 다른 한쪽이 여전히 맞는 답을 준다.
+function syncMobileDashboardVisibility() {
+  const onSolve = state.mobileTab === "solve";
+  const emptyEl = $("#board-empty");
+  const emptyElHidden = !!emptyEl && getComputedStyle(emptyEl).display === "none";
+  const hasQuestionsInState = (state.questions || []).length > 0;
+  const solveHasContent = onSolve && (emptyElHidden || hasQuestionsInState);
+  const collapse = !onSolve || solveHasContent;
+  $("#dashboard")?.classList.toggle("mobile-dash-collapsed", collapse);
+  $("#scope-dashboard")?.classList.toggle("mobile-dash-collapsed", collapse);
+}
+
+function applyMobileTab(tab) {
+  state.mobileTab = tab;
+  const panels = {
+    solve: $("#mobile-solve-panel"),
+    results: $("#mobile-results"),
+    generate: $("#mobile-generate"),
+    wrong: $("#mobile-wrong"),
+  };
+  Object.entries(panels).forEach(([key, el]) => { if (el) el.hidden = key !== tab; });
+  $$(".mobile-tabbar .tab-btn").forEach((btn) => {
+    const active = btn.dataset.tab === tab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  syncMobileDashboardVisibility();
+  if (tab === "solve") syncMobilePager();
+  else if (tab === "results") { renderMobileResults(); if (state.sessionId) refreshSessionSummary(); }
+  else if (tab === "generate") renderMobileGeneratePanel();
+  else if (tab === "wrong") renderWrongNotes();
+}
+
+// === 모바일 "한 문제씩 전체화면" 페이저 ===
+// #questions 의 실제 카드를 그대로 재사용한다(별도 렌더 트리를 만들지 않음) — renderCard() 가
+// 바인딩한 제출/해설/검증/제외 이벤트가 그대로 살아있으므로 로직 중복이 없다. 여기서는 CSS 클래스로
+// "현재 페이지" 카드만 보이게 토글할 뿐이다. 카드 개수·순서가 바뀌는 지점(신규 출제/유사문제 추가/
+// 제외 토글)에서 모두 이 함수를 다시 불러 라이브 DOM 기준으로 재계산한다(캐시된 목록을 쓰지 않음).
+function syncMobilePager() {
+  const cards = Array.from(document.querySelectorAll("#questions .q-card"));
+  const total = cards.length;
+  const progressWrap = $("#mobile-progress");
+  const pagerWrap = $("#mobile-pager");
+
+  if (total === 0) {
+    if (progressWrap) progressWrap.hidden = true;
+    if (pagerWrap) pagerWrap.hidden = true;
+    return;
+  }
+
+  let idx = state.mobilePageIndex || 0;
+  if (idx >= total) idx = total - 1;
+  if (idx < 0) idx = 0;
+  state.mobilePageIndex = idx;
+
+  cards.forEach((c, i) => c.classList.toggle("mobile-current", i === idx));
+  // 그룹(지문 공유) 문항은 그룹 wrapper 도 함께 보여야 passage-block 이 렌더된다.
+  document.querySelectorAll("#questions .q-group").forEach((g) => {
+    g.classList.toggle("mobile-current-group", g.contains(cards[idx]));
+  });
+
+  if (progressWrap) progressWrap.hidden = false;
+  if (pagerWrap) pagerWrap.hidden = false;
+
+  const dotsWrap = $("#mobile-progress-dots");
+  if (dotsWrap) {
+    dotsWrap.innerHTML = cards
+      .map((_, i) => `<span class="mp-dot${i === idx ? " on" : ""}"></span>`)
+      .join("");
+  }
+  const countLabel = `${idx + 1} / ${total}`;
+  if ($("#mobile-progress-count")) $("#mobile-progress-count").textContent = countLabel;
+  if ($("#mobile-pager-count")) $("#mobile-pager-count").textContent = countLabel;
+
+  const prevBtn = $("#mobile-prev");
+  const nextBtn = $("#mobile-next");
+  if (prevBtn) prevBtn.disabled = idx === 0;
+  if (nextBtn) {
+    const isLast = idx === total - 1;
+    nextBtn.textContent = isLast ? "결과 보기 ✅" : "다음 ▶";
+    nextBtn.dataset.mode = isLast ? "finish" : "next";
+  }
+}
+
+// syncMobilePager() 는 generate()/similar()/toggleExclude() 등 데스크톱에서도 항상 도는 경로에서
+// 호출되므로 스크롤 이동은 여기 넣지 않는다(데스크톱에서 페이지 전체가 Q1 로 점프하는 회귀가 남).
+// 실제 "다음/이전" 조작(goMobilePage)에서만, 그것도 모바일 폭일 때만 스크롤한다.
+function goMobilePage(delta) {
+  state.mobilePageIndex = (state.mobilePageIndex || 0) + delta;
+  syncMobilePager();
+  const isMobileWidth = typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 768px)").matches;
+  if (isMobileWidth) {
+    const current = document.querySelector("#questions .q-card.mobile-current");
+    current?.scrollIntoView({ block: "start", behavior: "auto" });
+  }
+}
+
+// === 모바일 "결과" 탭 ===
+// /api/quiz/answer 는 정답 여부를 응답에 담지 않는다(설계상 의도 — app/routers/quiz.py:131 주석).
+// 정답 여부는 /api/quiz/explain/{id} 를 명시적으로 호출해야만 알 수 있고 이는 LLM 호출(503 가능)
+// 이므로, 여기서는 탭 진입 시 문항마다 미리 호출하지 않고 사용자가 "해설 보기"를 누른 문항만
+// 지연 로드한다. 세션 총점(n_correct/n_attempted)은 /api/quiz/sessions/{id} 로 따로 가져온다
+// (refreshSessionSummary — 새 API 아님, loadSession() 이 이미 쓰던 엔드포인트 재사용).
+async function refreshSessionSummary() {
+  if (!state.sessionId) return;
+  try {
+    const data = await api(`/api/quiz/sessions/${state.sessionId}?user_id=${encodeURIComponent(state.userId)}`);
+    state._lastSessionSummary = data.session;
+    const byId = new Map((data.questions || []).map((q) => [q.id, q]));
+    state.questions.forEach((q) => {
+      const fresh = byId.get(q.id);
+      if (fresh) {
+        q.attempted = fresh.attempted;
+        q.user_answer = fresh.user_answer;
+        q.excluded = !!fresh.excluded;
+      }
+    });
+    renderSessionBanner(false);
+    if (state.mobileTab === "results") renderMobileResults();
+  } catch (e) { console.warn("session summary", e); }
+}
+
+function renderMobileResults() {
+  const scoreEl = $("#mobile-results-score");
+  const root = $("#mobile-results-list");
+  if (!root) return;
+
+  if (scoreEl) {
+    if (!state.sessionId) {
+      scoreEl.textContent = "진행 중인 세션이 없습니다.";
+    } else {
+      const sess = state._lastSessionSummary;
+      scoreEl.textContent = sess
+        ? `${sess.n_correct}/${sess.n_attempted} 정답 (전체 ${sess.n_questions}문항)`
+        : "채점 현황 불러오는 중…";
+    }
+  }
+
+  root.innerHTML = "";
+  const attempted = (state.questions || []).filter((q) => q.attempted);
+  if (!attempted.length) {
+    root.innerHTML = `<div class="hint" style="font-size:12px;color:#9ca3af;padding:12px 0">아직 제출한 문제가 없습니다. [풀기] 탭에서 답안을 제출하면 여기에 표시됩니다.</div>`;
+    return;
+  }
+  attempted.forEach((q) => {
+    const row = document.createElement("div");
+    row.className = "mobile-result-row";
+    const preview = (q.stem || "").slice(0, 90);
+    const more = q.stem && q.stem.length > 90 ? "…" : "";
+    row.innerHTML = `
+      <div class="mr-stem">${escapeHTML(preview)}${more}</div>
+      <button type="button" class="mr-explain">해설 보기</button>
+      <div class="mr-feedback feedback" hidden></div>
+    `;
+    const btn = row.querySelector(".mr-explain");
+    const panel = row.querySelector(".mr-feedback");
+    btn.addEventListener("click", async () => {
+      if (panel.dataset.loaded === "1") {
+        panel.hidden = !panel.hidden;
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "불러오는 중…";
+      try {
+        const data = await api(`/api/quiz/explain/${q.id}?user_id=${encodeURIComponent(state.userId)}`);
+        panel.innerHTML = buildFeedbackHTML(q, data);
+        panel.classList.toggle("wrong", !data.correct);
+        panel.dataset.loaded = "1";
+        panel.hidden = false;
+        btn.textContent = "해설 접기/펼치기";
+      } catch (e) {
+        if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
+        else alert("해설 조회 실패: " + e.message);
+        btn.textContent = "해설 보기";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    root.appendChild(row);
+  });
+}
+
+// === 모바일 "추가 출제" 탭 ===
+function canGenerateNow() {
+  return !!(state.loggedIn && state.testType && state.selectedDocIds && state.selectedDocIds.size > 0);
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+// 모바일 폼은 문항 수 + 난이도만 받는다(스펙: "출제 옵션 폼을 모바일용으로 축약"). 객관식/주관식
+// 비율은 데스크톱 gate-3 에 마지막으로 저장된 비율을 유지한 채 새 문항 수에 맞춰 재조정만 한다.
+function applyMobileGenCounts(n) {
+  const prevShort = parseInt($("#short")?.value, 10) || 0;
+  const short = Math.max(0, Math.min(prevShort, n));
+  const mcq = Math.max(0, n - short);
+  if ($("#n")) $("#n").value = n;
+  if ($("#short")) $("#short").value = short;
+  if ($("#mcq")) $("#mcq").value = mcq;
+}
+
+function onMobileGenerateClick() {
+  if (!canGenerateNow()) { renderMobileGeneratePanel(); return; }
+  const n = clamp(parseInt($("#mobile-gen-n")?.value, 10) || 5, 1, 20);
+  const diff = $("#mobile-gen-difficulty")?.value || "중";
+  applyMobileGenCounts(n);
+  if ($("#difficulty")) $("#difficulty").value = diff;
+  saveGenOptions(); // #n/#difficulty 값을 코드로 바꿔도 change 이벤트가 안 나가므로 직접 저장
+  generate($("#mobile-gen-btn"));
+}
+
+function renderMobileGeneratePanel() {
+  const blocked = $("#mobile-generate-blocked");
+  const form = $("#mobile-generate-form");
+  if (!blocked || !form) return;
+  const ok = canGenerateNow();
+  blocked.hidden = ok;
+  form.hidden = !ok;
+  if (ok) {
+    if ($("#mobile-gen-n")) $("#mobile-gen-n").value = $("#n")?.value || 5;
+    if ($("#mobile-gen-difficulty")) $("#mobile-gen-difficulty").value = $("#difficulty")?.value || "중";
+  }
+}
+
+function showMobileGenWait(show) {
+  const wrap = $("#mobile-gen-wait");
+  const form = $("#mobile-generate-form");
+  const blocked = $("#mobile-generate-blocked");
+  if (wrap) wrap.hidden = !show;
+  if (show) {
+    if (form) form.hidden = true;
+    if (blocked) blocked.hidden = true;
+    updateMobileGenWait(0, Infinity);
+  }
+}
+
+function updateMobileGenWait(elapsed, remain) {
+  const el = $("#mobile-gen-wait-text");
+  if (!el) return;
+  const es = Math.max(0, Math.floor(elapsed));
+  const mm = Math.floor(es / 60);
+  const ss = es % 60;
+  const elapsedStr = mm > 0 ? `${mm}분 ${ss}초` : `${ss}초`;
+  el.textContent = remain > 0
+    ? `⏳ 출제 중… ${elapsedStr} 경과 (예상 잔여 약 ${Math.ceil(remain)}초)`
+    : `⏳ 출제 중… ${elapsedStr} 경과 — 예상보다 오래 걸리고 있지만 정상 동작 중입니다. 최대 수 분까지 소요될 수 있습니다.`;
+}
+
 // === user login ===
 function login() {
   const uid = $("#user-id").value.trim();
@@ -325,6 +642,7 @@ function login() {
   // 게이트 1 활성화 — 테스트 타입은 사용자 선택 후 결정
   setStepEnabled(1, true);
   refreshAll();
+  renderMobileGeneratePanel();
 }
 
 function logout() {
@@ -342,6 +660,8 @@ function logout() {
   resetWidgets();
   $("#wrong-list").innerHTML = "";
   $("#wrong-summary").innerHTML = "";
+  if ($("#mobile-wrong-list")) $("#mobile-wrong-list").innerHTML = "";
+  if ($("#mobile-wrong-summary")) $("#mobile-wrong-summary").innerHTML = "";
   $("#topics").innerHTML = "";
   $("#questions").innerHTML = "";
   $("#board-empty").style.display = "block";
@@ -355,6 +675,11 @@ function logout() {
   renderLoginState();
   // 로그아웃 후 다시 빠른 선택 칩이 보이도록
   renderKnownUsersQuick(state.knownUsers);
+  state.mobilePageIndex = 0;
+  syncMobilePager();
+  syncMobileDashboardVisibility();
+  renderMobileGeneratePanel();
+  renderMobileResults();
 }
 
 function renderLoginState() {
@@ -518,6 +843,7 @@ function selectTestType() {
   populateActiveDoc();
   refreshTestTypeOptions();
   refreshScopeDashboard(false);
+  renderMobileGeneratePanel();
 }
 
 function populateActiveDoc() {
@@ -535,6 +861,7 @@ function populateActiveDoc() {
     $("#doc-check-all").disabled = true;
     $("#doc-uncheck-all").disabled = true;
     updateDocChecklistSummary(0, 0);
+    renderMobileGeneratePanel();
     return;
   }
 
@@ -574,6 +901,7 @@ function populateActiveDoc() {
   setStepEnabled(3, state.selectedDocIds.size > 0);
   updateDocChecklistSummary(state.selectedDocIds.size, docs.length);
   $("#practice-btn").disabled = false;
+  renderMobileGeneratePanel();
 }
 
 function setAllDocsChecked(checked) {
@@ -592,6 +920,7 @@ function onSelectedDocsChanged() {
   updateDocChecklistSummary(state.selectedDocIds.size, total);
   state.documentId = state.selectedDocIds.size ? Array.from(state.selectedDocIds)[0] : null;
   setStepEnabled(3, state.selectedDocIds.size > 0);
+  renderMobileGeneratePanel();
 }
 
 function updateDocChecklistSummary(checked, total) {
@@ -840,7 +1169,9 @@ async function uploadFiles() {
 }
 
 // === generate ===
-async function generate() {
+// btnOverride: 카운트다운 배지를 표시할 버튼(기본은 사이드바의 #generate-btn).
+// 모바일 "추가 출제" 패널(#mobile-gen-btn)에서 호출할 때 전달 — 로직은 100% 동일, 대상 버튼만 다르다.
+async function generate(btnOverride) {
   if (!state.loggedIn) { alert("먼저 로그인하세요."); return; }
   if (!state.testType) { alert("먼저 테스트 타입을 선택하세요."); return; }
   const docIds = Array.from(state.selectedDocIds || []);
@@ -864,10 +1195,14 @@ async function generate() {
   const diffNote = difficulty === "상" ? " · 50문장+ 지문" :
                    difficulty === "최상" ? " · 70문장+ 지문 + 다단계 추론" : "";
   const docNote = docIds.length > 1 ? ` · 노트 ${docIds.length}권` : "";
+  const targetBtn = btnOverride || $("#generate-btn");
+  const isMobileGen = targetBtn && targetBtn.id === "mobile-gen-btn";
+  if (isMobileGen) showMobileGenWait(true);
   const handle = startGenProgress(
-    $("#generate-btn"),
+    targetBtn,
     `출제 중 (${n}문항 · ${difficulty}${diffNote}${docNote})`,
-    est.sec
+    est.sec,
+    isMobileGen ? (elapsed, remain) => updateMobileGenWait(elapsed, remain) : null
   );
   let ok = false;
   try {
@@ -879,11 +1214,13 @@ async function generate() {
     renderQuestions(data.questions);
     refreshAll();
     ok = true;
+    if (isMobileGen) applyMobileTab("solve");
   } catch (e) {
     if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
     else alert("출제 실패: " + e.message);
   } finally {
     stopGenProgress(handle, est.mode, n, isPastexam, ok);
+    if (isMobileGen) { showMobileGenWait(false); renderMobileGeneratePanel(); }
   }
 }
 
@@ -908,10 +1245,16 @@ function renderSessionBanner(historyMode) {
     $("#questions").innerHTML = "";
     $("#board-empty").style.display = "block";
     banner.hidden = true;
+    syncMobileDashboardVisibility(); // board-empty 가 다시 노출됐으므로 "풀기" 탭이면 대시보드 복귀
   });
 }
 
-function renderQuestions(qs) {
+// resetPage: renderQuestions() 는 세트를 통째로 새로 그리는 경로(generate/practice/loadSession)
+// 에서만 호출되므로 기본값 true 로 항상 1페이지로 되돌린다. similar() 는 renderQuestions() 를
+// 거치지 않고 root 에 직접 append 한 뒤 mobilePageIndex 를 새 문항 위치로 옮기고 syncMobilePager()
+// 만 부르므로(위치 유지가 아니라 "새 문항으로 이동"), 이 함수에 false 를 넘기는 호출부는 없다 —
+// 향후 "세트를 다시 그리되 현재 위치는 유지" 가 필요해지면 쓰라고 남겨둔 훅.
+function renderQuestions(qs, resetPage = true) {
   $("#board-empty").style.display = qs.length ? "none" : "block";
   const root = $("#questions");
   root.innerHTML = "";
@@ -952,6 +1295,10 @@ function renderQuestions(qs) {
       i++;
     }
   }
+
+  if (resetPage) state.mobilePageIndex = 0;
+  syncMobilePager();
+  syncMobileDashboardVisibility(); // board-empty 표시가 방금 바뀌었을 수 있음(문항 0개 ↔ N개)
 }
 
 function renderCard(q, idx) {
@@ -1087,6 +1434,7 @@ async function toggleExclude(card, q) {
     const fresh = renderCard(q, parseInt(card.querySelector(".stem").textContent.match(/Q(\d+)/)?.[1] || "1", 10));
     card.replaceWith(fresh);
     refreshWrong();
+    syncMobilePager(); // 교체된 노드는 mobile-current 클래스를 잃으므로 라이브 DOM 기준으로 재계산
   } catch (e) {
     btn.disabled = false;
     alert("제외 토글 실패: " + e.message);
@@ -1112,6 +1460,8 @@ async function submitAnswer(card, q) {
       body: JSON.stringify({ user_id: state.userId, question_id: q.id, user_answer: userAnswer }),
     });
     submitBtn.textContent = "제출됨";
+    q.attempted = true;
+    q.user_answer = userAnswer;
     card.classList.add("attempted");
     card.querySelectorAll("input[type=radio]").forEach((el) => (el.disabled = true));
     card.querySelectorAll("label.choice").forEach((el) => el.classList.add("disabled"));
@@ -1129,6 +1479,7 @@ async function submitAnswer(card, q) {
     refreshDashboard();
     refreshTree();
     refreshWrong();
+    refreshSessionSummary(); // 결과 탭 점수 갱신 (해설은 여전히 지연 로드 — /explain 을 여기서 선호출하지 않음)
   } catch (e) {
     submitBtn.disabled = false;
     submitBtn.textContent = "제출";
@@ -1153,22 +1504,27 @@ async function fetchExplain(card, q) {
   }
 }
 
-function renderFeedback(card, q, data) {
-  const old = card.querySelector(".feedback");
-  if (old) old.remove();
-  const fb = document.createElement("div");
-  fb.className = "feedback" + (data.correct ? "" : " wrong");
+// renderFeedback(데스크톱 카드)과 모바일 "결과" 탭의 인라인 해설 패널이 공유하는 마크업 빌더.
+function buildFeedbackHTML(q, data) {
   let answerStr = data.correct_answer;
   if (q.type === "mcq" && q.choices) answerStr = `${data.correct_answer + 1}. ${q.choices[data.correct_answer]}`;
   const refs = (data.references || [])
     .map((r) => `<blockquote>📖 <span class="ref-loc">doc#${r.document_id} · chunk#${r.chunk_id}</span><br>“${escapeHTML(r.snippet)}”</blockquote>`)
     .join("");
-  fb.innerHTML = `
+  return `
     <h4>${data.correct ? "✅ 정답입니다" : "❌ 오답입니다"} — 체득 단계 ${stars(data.mastery_level)}</h4>
     <div><strong>정답:</strong> ${escapeHTML(String(answerStr))}</div>
     ${data.rationale ? `<div style="margin-top:6px"><strong>요약 해설:</strong> ${escapeHTML(data.rationale)}</div>` : ""}
     <div class="references">${refs ? `<strong>📖 인용 근거</strong>${refs}` : ""}</div>
   `;
+}
+
+function renderFeedback(card, q, data) {
+  const old = card.querySelector(".feedback");
+  if (old) old.remove();
+  const fb = document.createElement("div");
+  fb.className = "feedback" + (data.correct ? "" : " wrong");
+  fb.innerHTML = buildFeedbackHTML(q, data);
   card.appendChild(fb);
 }
 
@@ -1191,6 +1547,13 @@ async function similar(questionId, event) {
     data.questions.forEach((q, i) =>
       root.appendChild(renderCard(q, state.questions.length - data.questions.length + i + 1))
     );
+    // 방금 추가된 첫 신규 문항으로 모바일 페이지를 이동(추가 전 총 개수 = 새 첫 문항의 0-based 인덱스)
+    state.mobilePageIndex = state.questions.length - data.questions.length;
+    syncMobilePager();
+    // 오답노트 탭의 "다시 풀기"/"유사 문제"(replayWrongQuestion) 처럼 #questions 가 안 보이는
+    // 탭에서 호출된 경우 결과가 화면에 반영되지 않는다(reviewer MED-2와 동일 유형) — "풀기" 탭으로
+    // 전환한다. 이미 solve 탭이면 무해한 재확인일 뿐이다.
+    applyMobileTab("solve");
     ok = true;
   } catch (e) {
     if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
@@ -1666,21 +2029,153 @@ async function refreshWrong() {
   } catch (e) { console.warn("wrong", e); }
 }
 
+/**
+ * 오답 노트 카드의 표시 순서(우선순위)를 계산한다.
+ * 호출부: renderWrongNotes() — 사용자가 상단 세그먼트 버튼("최근 오답" / "마스터리 낮은 순",
+ * `.wrong-toolbar .seg-btn[data-sort]`, 데스크톱 사이드바와 모바일 "오답노트" 탭에 동일하게 존재)
+ * 으로 고른 기준에 따라 items 를 재정렬한다.
+ *
+ * "recent" — 백엔드가 이미 last_wrong_at 최신순으로 내려주므로(app/routers/wrong.py:40
+ * order_by last_at desc) 입력 순서를 그대로 유지한다.
+ *
+ * "mastery" — 3단계 비교(레벨 → 오답 횟수 → 방치 기간), 안정 정렬에 기대지 않고 매 비교에서
+ * 순서를 완전히 결정한다. level===0 을 숫자 그대로 정렬하지 않는 이유: 0 은 "가장 급한 약점"이
+ * 아니라 해당 topic_tag 에 아직 Mastery 레코드가 없다는 뜻(=채점 이력 자체가 없어 데이터가
+ * 부족한 것)이다. 그대로 오름차순 정렬하면 0 이 1보다 작아 맨 위로 튀어올라 실제로 숙련도가
+ * 낮은(level 1) 진짜 약점들을 밀어내므로, 정렬 키를 만들 때만 0 을 6 으로 치환해 1~5 전부보다
+ * 뒤로 보낸다(원본 level 값 자체는 건드리지 않음 — 카드 표시는 여전히 1로 clamp돼 그려진다).
+ *
+ * 2차 키가 wrong_count(방치 기간이 아니라)인 이유: last_wrong_at 은 타임스탬프라 동률이 사실상
+ * 발생하지 않는다 — 그걸 2차로 두면 3차 키(무엇이든)는 영원히 도달하지 못해 사문화된다. 반대로
+ * wrong_count 는 1·2회처럼 동률이 흔하므로 2차로 두면 3차(방치 기간)가 실제로 도달 가능한
+ * 타이브레이커가 된다. 이 순서가 기존 동작(level asc + wrong_count desc)과도 정확히 일치한다
+ * (2026-09-23 설계 오류로 순서가 뒤바뀌었다가 재교정 — reviewer 지적).
+ *
+ * @param {Array<{
+ *   question_id: number,
+ *   stem: string,
+ *   type: "mcq" | "short",
+ *   topic_tag: string | null,
+ *   wrong_count: number,
+ *   level: number,                 // 0~5. 0 = 해당 topic_tag 의 Mastery 레코드가 아직 없음(채점 이력 없음).
+ *   last_wrong_at: string | null,  // ISO8601. 가장 최근 오답 attempt 시각. 이론상 null 은 나오지
+ *                                   // 않는다(이 배열 자체가 wrong_count>0 인 문제만 포함, wrong.py:37).
+ * }>} items - GET /api/wrong/list 응답의 items (원본 배열 — mutate 하지 않는다)
+ * @param {"recent"|"mastery"} sortMode - state.wrongSort, 세그먼트 버튼으로 선택된 현재 기준
+ * @returns {Array} items 와 같은 원소로 구성된 새 배열(정렬된 순서)
+ */
+function prioritizeWrongNotes(items, sortMode) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const copy = items.slice(); // 원본 mutate 금지
+
+  if (sortMode !== "mastery") return copy; // "recent" — 백엔드 정렬(last_at desc)을 그대로 신뢰
+
+  // 1차 키: level. 0(=데이터 부족)은 1~5(=실제 숙련도)보다 항상 뒤로 가도록 6으로 치환.
+  const levelKey = (v) => {
+    const lv = Number(v);
+    if (!Number.isFinite(lv) || lv <= 0) return 6;
+    return lv;
+  };
+  // 3차 키: 방치 기간(오래될수록 우선). 파싱 실패/null 은 "가장 최근"으로 간주해 맨 뒤로 보낸다
+  // (이 조건은 이론상 도달하지 않지만 — 위 JSDoc 참조 — 방어적으로 처리).
+  // Infinity 가 아니라 Number.MAX_SAFE_INTEGER 를 쓰는 이유: 양쪽 다 null/파싱실패면
+  // Infinity - Infinity = NaN 이 되고, Array.prototype.sort 비교자가 NaN 을 반환하면 ES 명세상
+  // 두 원소를 "동률"(0)로 강제 취급해 순서가 조용히 안정 정렬(원본 순서 유지)로 새어나간다 —
+  // 유한값(MAX_SAFE_INTEGER)끼리는 뺄셈이 정상적으로 0이 되어 이 문제가 생기지 않는다
+  // (LOW-11, reviewer 가 Node 로 재현 확인. 이 함수는 3차가 마지막 키라 여기선 "동률 취급"이
+  // 결과적으로 무해하지만, staleKey 를 다른 정렬에 재사용할 경우를 위해 근본 원인을 고쳐둔다).
+  const staleKey = (v) => {
+    const t = v ? Date.parse(v) : NaN;
+    return Number.isFinite(t) ? t : Number.MAX_SAFE_INTEGER;
+  };
+
+  copy.sort((a, b) => {
+    const lvDiff = levelKey(a.level) - levelKey(b.level);
+    if (lvDiff !== 0) return lvDiff;
+
+    const wcDiff = (Number(b.wrong_count) || 0) - (Number(a.wrong_count) || 0); // 2차: 오답 많은 것 먼저
+    if (wcDiff !== 0) return wcDiff;
+
+    return staleKey(a.last_wrong_at) - staleKey(b.last_wrong_at); // 3차: 오래된 것 먼저
+  });
+
+  return copy;
+}
+
+// 오답 카드 1장의 DOM 을 만든다 — 데스크톱 사이드바(#wrong-list)와 모바일 "오답노트" 탭
+// (#mobile-wrong-list) 양쪽에서 각각 독립적으로 호출해 이벤트가 바인딩된 노드를 얻는다
+// (동일 노드를 두 군데 넣지 않음 — 하나의 DOM 노드는 한 부모에만 존재할 수 있으므로).
+function buildWrongCard(it) {
+  const card = document.createElement("div");
+  const lv = Math.max(1, Math.min(5, parseInt(it.level || 1, 10) || 1));
+  card.className = "wrong-card" + (lv >= 5 ? " mastered" : "");
+  const preview = (it.stem || "").slice(0, 120);
+  const more = it.stem && it.stem.length > 120 ? "…" : "";
+  const lastWrongDate = it.last_wrong_at
+    ? it.last_wrong_at.slice(5, 10)
+    : "최근";
+  card.innerHTML = `
+    <div class="stem-preview">${escapeHTML(preview)}${more}</div>
+    <div class="meta-row">
+      <span class="chip mastery m${lv}">마스터리 ${lv}/5</span>
+      ${it.topic_tag ? `<span class="chip topic">${escapeHTML(it.topic_tag)}</span>` : ""}
+      <span class="chip">${it.type === "mcq" ? "객관식" : "주관식"}</span>
+      <span class="chip">오답 ${it.wrong_count}회</span>
+      <span class="chip">${escapeHTML(lastWrongDate)}</span>
+    </div>
+    <div class="actions">
+      <button class="replay" title="해당 문제와 동일 토픽으로 즉시 재출제">↻ 다시 풀기</button>
+      <button class="similar" title="유사 문제 1개 출제 (LLM)">＋ 유사 문제</button>
+      <button class="explain" title="저장된 정답·해설 보기">📖 해설</button>
+      <button class="delete-mini" title="이 오답 노트에서 제거">🗑</button>
+    </div>
+  `;
+  card.querySelector(".replay").addEventListener("click", (ev) =>
+    replayWrongQuestion(it, ev)
+  );
+  card.querySelector(".similar").addEventListener("click", (ev) =>
+    similar(it.question_id, ev)
+  );
+  card.querySelector(".explain").addEventListener("click", (ev) =>
+    explainWrongQuestion(it, ev)
+  );
+  card.querySelector(".delete-mini").addEventListener("click", () =>
+    deleteWrong(it.question_id)
+  );
+  return card;
+}
+
+function setWrongSort(mode) {
+  state.wrongSort = mode;
+  renderWrongNotes(); // 내부에서 syncWrongSortButtons() 도 호출
+}
+
+// 데스크톱/모바일 두 세그먼트 버튼 그룹을 state.wrongSort 기준으로 동시에 동기화
+function syncWrongSortButtons() {
+  $$(".wrong-toolbar .seg-btn").forEach((b) =>
+    b.classList.toggle("active", (b.dataset.sort || "recent") === state.wrongSort)
+  );
+}
+
 function renderWrongNotes() {
   const items = state.wrongCache?.items || [];
   const topics = state.wrongCache?.topics || [];
 
-  // 상단 요약 위젯
+  syncWrongSortButtons();
+
+  // 상단 요약 위젯 — 데스크톱(#wrong-summary)과 모바일(#mobile-wrong-summary) 동일 마크업 공유
   const totalWrong = items.length;
   const masteredTopics = topics.filter((t) => (t.level || 0) >= 5).length;
   const inProgress = topics.filter((t) => (t.level || 0) > 0 && (t.level || 0) < 5).length;
-  $("#wrong-summary").innerHTML = `
+  const summaryHTML = `
     <div class="ws-cell total"><b>${totalWrong}</b>오답 누적</div>
     <div class="ws-cell master"><b>${masteredTopics}</b>마스터됨</div>
     <div class="ws-cell in-progress"><b>${inProgress}</b>진행중</div>
   `;
+  $("#wrong-summary").innerHTML = summaryHTML;
+  if ($("#mobile-wrong-summary")) $("#mobile-wrong-summary").innerHTML = summaryHTML;
 
-  // 토픽 마스터리 (기존 #topics 자리 — 압축 표시)
+  // 토픽 마스터리 (기존 #topics 자리 — 데스크톱 사이드바 전용, 압축 표시)
   const topicsBox = $("#topics");
   topicsBox.innerHTML = "";
   topics.slice(0, 5).forEach((t) => {
@@ -1691,58 +2186,18 @@ function renderWrongNotes() {
     topicsBox.appendChild(div);
   });
 
-  // 정렬
-  const sorted = items.slice();
-  if (state.wrongSort === "mastery") {
-    sorted.sort((a, b) => (a.level - b.level) || (b.wrong_count - a.wrong_count));
-  }
-  // (기본은 백엔드가 last_at desc 로 줌 — recent)
+  // 정렬 — 실제 우선순위 로직은 prioritizeWrongNotes() 에 위임(구현 완료). Array.isArray 폴백은
+  // 방어적으로 유지 — 향후 그 함수를 다시 수정하다 실수로 undefined 를 반환해도 화면이 비지 않는다.
+  const ordered = prioritizeWrongNotes(items, state.wrongSort);
+  const sorted = Array.isArray(ordered) ? ordered : items.slice();
 
-  // 카드
-  const root = $("#wrong-list");
-  root.innerHTML = "";
-  if (sorted.length === 0) {
-    root.innerHTML = `<div class="hint" style="font-size:11px;color:#9ca3af;padding:6px 0">오답이 누적되면 여기에 카드로 표시됩니다.</div>`;
-    return;
-  }
-  sorted.forEach((it) => {
-    const card = document.createElement("div");
-    const lv = Math.max(1, Math.min(5, parseInt(it.level || 1, 10) || 1));
-    card.className = "wrong-card" + (lv >= 5 ? " mastered" : "");
-    const preview = (it.stem || "").slice(0, 120);
-    const more = it.stem && it.stem.length > 120 ? "…" : "";
-    const lastWrongDate = it.last_wrong_at
-      ? it.last_wrong_at.slice(5, 10)
-      : "최근";
-    card.innerHTML = `
-      <div class="stem-preview">${escapeHTML(preview)}${more}</div>
-      <div class="meta-row">
-        <span class="chip mastery m${lv}">마스터리 ${lv}/5</span>
-        ${it.topic_tag ? `<span class="chip topic">${escapeHTML(it.topic_tag)}</span>` : ""}
-        <span class="chip">${it.type === "mcq" ? "객관식" : "주관식"}</span>
-        <span class="chip">오답 ${it.wrong_count}회</span>
-        <span class="chip">${escapeHTML(lastWrongDate)}</span>
-      </div>
-      <div class="actions">
-        <button class="replay" title="해당 문제와 동일 토픽으로 즉시 재출제">↻ 다시 풀기</button>
-        <button class="similar" title="유사 문제 1개 출제 (LLM)">＋ 유사 문제</button>
-        <button class="explain" title="저장된 정답·해설 보기">📖 해설</button>
-        <button class="delete-mini" title="이 오답 노트에서 제거">🗑</button>
-      </div>
-    `;
-    card.querySelector(".replay").addEventListener("click", (ev) =>
-      replayWrongQuestion(it, ev)
-    );
-    card.querySelector(".similar").addEventListener("click", (ev) =>
-      similar(it.question_id, ev)
-    );
-    card.querySelector(".explain").addEventListener("click", (ev) =>
-      explainWrongQuestion(it, ev)
-    );
-    card.querySelector(".delete-mini").addEventListener("click", () =>
-      deleteWrong(it.question_id)
-    );
-    root.appendChild(card);
+  // 카드 — 데스크톱/모바일 두 컨테이너에 각각 독립 렌더
+  const roots = [$("#wrong-list"), $("#mobile-wrong-list")].filter(Boolean);
+  const emptyHTML = `<div class="hint" style="font-size:11px;color:#9ca3af;padding:6px 0">오답이 누적되면 여기에 카드로 표시됩니다.</div>`;
+  roots.forEach((root) => {
+    root.innerHTML = "";
+    if (sorted.length === 0) { root.innerHTML = emptyHTML; return; }
+    sorted.forEach((it) => root.appendChild(buildWrongCard(it)));
   });
 }
 
@@ -1780,6 +2235,13 @@ async function explainWrongQuestion(it, event) {
     root.appendChild(card);
     // 문제 유형/보기 정보가 wrong-list 응답에 없어 q.choices 가 없음 → 정답 라벨만 텍스트로
     renderFeedback(card, { type: it.type, choices: null }, data);
+    // #questions 는 "풀기" 탭(#mobile-solve-panel) 안에 있다 — 오답노트 탭에 있는 채로 두면
+    // 카드가 바뀌어도 화면엔 아무 변화가 없어 사용자가 버튼 고장으로 오인한다(reviewer MED-2).
+    // 이 카드는 .q-card 이므로 syncMobilePager() 가 자동으로 유일한 페이지로 잡아 보여준다.
+    // 주의(기존 동작, 이번 작업 범위 밖): 이 함수는 원래부터 #questions 를 통째로 비우고 단일
+    // 카드로 교체한다 — 진행 중 세션이 있었다면 데스크톱에서도 동일하게 그 문항들이 사라진다.
+    syncMobilePager();
+    applyMobileTab("solve");
   } catch (e) {
     if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
     else alert("해설 조회 실패: " + e.message);
