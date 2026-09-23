@@ -27,12 +27,50 @@ CI 게이트(run-tests.sh / pytest -q)에서 매번 확인한다.
   6. 토큰 분류: `sk-ant-` 로 시작하지 않는 토큰이 명시적 tuple 치환(2차 방어)만으로도
              가려지는지 `_claude_cli_passthrough` 를 통해 end-to-end 로 확인하고,
              tuple 치환 없이 정규식(_SK_ANT_RE)만으로는 못 잡는다는 대조군도 함께 둔다.
+
+격리 사고 및 수정 (재리뷰 후):
+  컨테이너(docker-compose.yml 이 CLAUDE_CODE_OAUTH_TOKEN 을 주입)에서
+  test_high1_* 2건이 실패했다 — 로컬 venv 는 그 env var 가 없어 SDK 경로로 갔지만,
+  컨테이너에서는 call_claude() 의
+      if kind == "oauth" or (token and os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip()):
+  둘째 조건이 "토큰 종류(kind)와 무관하게" env var 유무만으로 CLI 패스스루를
+  타 버려서, api-key 로 분류되는 fake 토큰을 줬는데도 **실제 claude CLI 가 호출되고
+  과금까지 발생**했다(reviewer 가 사전에 경고했던 "인증 2경로 함정"이 테스트에서
+  그대로 재현된 사례). 아래 autouse fixture 로 두 가지 안전장치를 둔다:
+    (a) CLAUDE_CODE_OAUTH_TOKEN 을 파일 전체에서 기본 제거 — SDK 경로를 검증하는
+        테스트가 실수로 CLI 경로로 새지 않게 한다. CLI 경로를 "의도적으로" 검증하는
+        테스트들(test_high2_*, test_med1_*, test_med1b_*, test_non_sk_ant_*)은
+        auth._classify 를 "oauth" 로 직접 mock 하거나 _claude_cli_passthrough 를
+        직접 호출하므로 이 env var 유무와 무관하게 동작한다 — 이 fixture 로 깨지지
+        않는다(아래 각 테스트에서 재확인).
+    (b) subprocess.run 실호출 차단 — 라우팅이 또 잘못되더라도 실제 프로세스가 뜨는
+        일이 없도록 하는 마지막 방어선. 이 파일의 모든 테스트는 subprocess.run 을
+        명시적으로 mock.patch 해야 하며, 안 하면 즉시 AssertionError.
 """
+import pytest
 from unittest import mock
 
 from app.config import settings
 from app.services import auth as auth_mod
 from app.services import llm
+
+
+@pytest.fixture(autouse=True)
+def _isolate_llm_tests(monkeypatch):
+    """모든 테스트에 적용 — 위 모듈 docstring "격리 사고 및 수정" 참고."""
+    # (a) SDK 경로 테스트가 컨테이너의 실 CLAUDE_CODE_OAUTH_TOKEN 때문에 CLI 경로로
+    #     새는 것을 막는다.
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+
+    # (b) 실제 subprocess 실행(=실제 claude CLI 호출/과금) 자체를 기본 차단한다.
+    def _forbid_real_subprocess(*args, **kwargs):
+        raise AssertionError(
+            "subprocess.run() 이 mock 되지 않은 채 호출됐습니다 — 이 테스트 파일은 실제 "
+            "프로세스 실행(및 그로 인한 실제 LLM 호출/과금)을 금지합니다. "
+            "mock.patch('subprocess.run', ...) 으로 감싸세요."
+        )
+
+    monkeypatch.setattr("subprocess.run", _forbid_real_subprocess)
 
 
 # ---------------------------------------------------------------------------
