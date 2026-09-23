@@ -25,3 +25,9 @@ offline_install_x64/
 
 # CI/CD 게이트 테스트 산출물 (run-tests.sh 가 생성, 커밋 금지)
 .cicd-test-report.json
+
+# 런타임 로그 (uvicorn 실행 잔재, 커밋 금지)
+uvicorn_*.log
+
+# 서브에이전트 작업 메모리 (세션 로컬, 커밋 금지)
+.claude/agent-memory/

@@ -104,7 +104,7 @@ cp .env.example .env
 ```env
 DATABASE_URL=postgresql+psycopg2://webservice_user:webservice_pass@localhost:5432/webservice_db
 ANTHROPIC_API_KEY=          # 비워도 서버 기동 가능 (UI에서 나중에 등록)
-ANTHROPIC_MODEL=claude-sonnet-4-6
+ANTHROPIC_MODEL=claude-sonnet-5
 MAX_UPLOAD_MB=50
 CHUNK_SIZE=1000
 ```
@@ -212,7 +212,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 |------|------|
 | Backend | FastAPI, SQLAlchemy 2.0, Pydantic v2, Uvicorn |
 | Database | PostgreSQL 15+ (pg_trgm, gin index) |
-| AI | Anthropic Claude API (claude-sonnet-4-6 기본) |
+| AI | Anthropic Claude API (claude-sonnet-5 기본) |
 | Frontend | Vanilla JS, HTML5, CSS3 (단일 페이지) |
 | 문서 추출 | pdfplumber, pypdf, python-docx |
 
