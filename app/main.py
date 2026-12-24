@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .startup_env import assert_required_env
-from .routers import admin, auth, quiz, upload, wrong
+from .routers import admin, auth, inapp_quiz, quiz, upload, wrong
 from .services import auth as auth_svc, auto_gen as auto_gen_svc, llm as llm_svc
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ app.include_router(upload.router)
 app.include_router(quiz.router)
 app.include_router(wrong.router)
 app.include_router(admin.router)
+app.include_router(inapp_quiz.router)
 
 
 # in-process 스케줄러 핸들 (startup/shutdown 사이에서 공유)
@@ -150,13 +151,38 @@ def health(request: Request):
     }
 
 
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+if DATA_DIR.exists():
+    app.mount("/data", StaticFiles(directory=str(DATA_DIR)), name="data")
+
+
+NO_CACHE_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
 # Serve the static frontend at /
 if WEB_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+    @app.get("/style.css")
+    def style_css():
+        f = WEB_DIR / "style.css"
+        if f.exists():
+            return FileResponse(str(f), media_type="text/css", headers=NO_CACHE_HEADERS)
+        return {"error": "not found"}
+
+    @app.get("/app.js")
+    def app_js():
+        f = WEB_DIR / "app.js"
+        if f.exists():
+            return FileResponse(str(f), media_type="application/javascript", headers=NO_CACHE_HEADERS)
+        return {"error": "not found"}
 
     @app.get("/")
     def root():
         idx = WEB_DIR / "index.html"
         if idx.exists():
-            return FileResponse(str(idx))
+            return FileResponse(str(idx), headers=NO_CACHE_HEADERS)
         return {"ok": True, "msg": "frontend not present"}
