@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services import auth as auth_svc
+from .admin import require_admin
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -32,7 +33,7 @@ def auto_login():
     return s
 
 
-@router.post("/claude")
+@router.post("/claude", dependencies=[Depends(require_admin)])
 def login_with_token(req: LoginRequest):
     """API Key 또는 OAuth Token 직접 등록 (모달의 [등록] 버튼).
 
@@ -47,7 +48,7 @@ def login_with_token(req: LoginRequest):
     return auth_svc.status()
 
 
-@router.delete("/claude")
+@router.delete("/claude", dependencies=[Depends(require_admin)])
 def logout():
     """메모리에서 토큰 제거."""
     auth_svc.clear_token()
