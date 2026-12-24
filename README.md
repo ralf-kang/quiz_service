@@ -1,22 +1,38 @@
-# Quiz / 모의고사 웹서비스
+# Quiz / 모의고사 서비스 (v2.0 경량화 · NotebookLM 연동)
 
-강의노트(PDF / DOCX / MD / TXT)를 업로드하면 **Claude AI**로 기출문제 스타일 모의고사를 생성·채점·근거 제시하는 1인용 로컬 웹서비스입니다.
+> **💡 v2.0 아키텍처 전환 안내 (2026-11)**:
+> 기존 로컬 PostgreSQL DB 및 FastAPI RAG 서버는 **동결(Legacy)**하고, Gemini 1.5 Pro 기반의 **Google NotebookLM**을 중심 학습 엔진으로 채택하여 **초경량 데이터 파이프라인(comcbt 크롤러 + 번들 패키징 + Google Drive 동기화 + MCP 연동)**으로 전면 경량화되었습니다.
 
 ---
 
-## 주요 기능
+## 🚀 v2.0 주요 기능 & 파이프라인
 
-| 기능 | 설명 |
-|------|------|
-| 📄 강의노트 업로드 | PDF·DOCX·MD·TXT 다중 업로드, 중복 방지(SHA-256) |
-| 🎯 모의고사 생성 | 난이도 4단계, 스타일 칩(기출·암기·사례형 등), 지문 블록(passage) 출제 |
-| ✅ 1문항 채점 | 답안 제출 즉시 채점·저장, 해설은 [🔍 해설 보기] 클릭 시 노출 |
-| ⚖️ 정답 검증 | 강의노트 본문 + 공식 자료 기준 2-way 검증 |
-| 📊 대시보드 | Test Type별 정답률·약점 토픽·최근 활동 위젯 |
-| 📚 시험범위 분석 | 공식 시험 범위 vs 강의노트 커버리지 비교(갭/추가 분류) |
-| 🔁 회차 이력 | 출제→풀이를 한 회차로 저장, 재조회 가능 |
-| 💡 약점 강화 | 5단계 체득(mastery) 기반 약점 유형 집중 출제 |
-| 🔑 Claude 인증 | 로컬 CLI 자격 자동 탐색 또는 API Key / OAuth 토큰 수동 입력 |
+| 구성요소 | 설명 |
+|---------|------|
+| ⚡ **다종 문제은행 파이프라인** | 전기기사(2015~2022 22회차), 정보처리기사, 정보보안기사, ISMS-P, 커스텀 시험 지원 |
+| 📦 **NotebookLM 패키징** | 최신기출, 연도별 묶음, 실전모의고사용 최적화 PDF 자동 병합 |
+| ☁️ **Google Drive 동기화** | 로컬 문제은행 패키지를 Google Drive(`G:\내 드라이브`)로 자동 미러링 |
+| 🔌 **NotebookLM MCP 연동** | Claude / Antigravity 환경에서 NotebookLM 에이전트 도구 직접 호출 |
+| 🎯 **맞춤형 프롬프트 스튜디오** | 시험/과목/목적(4지선다, 오답노트, 공식정리, 팟캐스트, 과락탈출)별 프롬프트 자동 생성 |
+| 🎙️ **오디오 팟캐스트 / 퀴즈** | NotebookLM 내에서 2인 대화형 Deep Dive 및 맞춤형 모의 퀴즈 원클릭 연동 |
+
+---
+
+## 🛠️ v2.0 빠른 실행 가이드
+
+```bash
+# 1. NotebookLM용 최적화 소스 번들 생성
+python -m quiz_service.pipeline package
+
+# 2. Google Drive로 동기화 (Google Drive 데스크톱 연동)
+python -m quiz_service.pipeline sync
+
+# 3. NotebookLM 1회 브라우저 로그인 (최초 1회)
+python -m notebooklm.notebooklm_cli login --browser msedge
+
+# 4. MCP 연동 상태 점검
+python -m quiz_service.pipeline mcp-status
+```
 
 ---
 
