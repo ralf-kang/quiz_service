@@ -156,6 +156,14 @@ if DATA_DIR.exists():
     app.mount("/data", StaticFiles(directory=str(DATA_DIR)), name="data")
 
 
+@app.get("/api/pipeline/status")
+def pipeline_status():
+    return {
+        "status": "ready",
+        "mode": "notebooklm_companion",
+    }
+
+
 NO_CACHE_HEADERS = {
     "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
     "Pragma": "no-cache",
