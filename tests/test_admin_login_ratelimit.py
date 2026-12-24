@@ -116,9 +116,21 @@ def test_other_ip_not_affected(clock):
     assert _client("10.0.0.9").post("/api/admin/login", json=RIGHT).status_code == 200
 
 
-def test_default_pin_unchanged_when_env_missing(clock, monkeypatch):
+def test_no_code_default_pin(clock, monkeypatch):
     monkeypatch.delenv("ADMIN_PIN", raising=False)
-    assert admin._get_admin_pin() == "admin1234"
+    assert admin._get_admin_pin() == ""
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "admin1234"])
+def test_unusable_pin_never_logs_in(clock, monkeypatch, value):
+    """기동 검사를 우회했더라도 빈 PIN·옛 기본값으로는 로그인되지 않는다."""
+    if value is None:
+        monkeypatch.delenv("ADMIN_PIN", raising=False)
+    else:
+        monkeypatch.setenv("ADMIN_PIN", value)
+    c = _client("10.0.1.1")
+    for pin in ["", "   ", "admin1234"]:
+        assert c.post("/api/admin/login", json={"pin": pin}).status_code in (401, 429)
 
 
 def test_concurrent_attempts_cannot_exceed_limit():

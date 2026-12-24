@@ -12,6 +12,11 @@ import os
 # 로컬에서 docker 없이 pytest만 돌릴 때도 안전하도록 setdefault 처리.
 os.environ.setdefault("AUTO_GEN_ENABLED", "false")
 
+# 앱 기동 시 ADMIN_PIN 필수 검사(app/startup_env.py)를 통과시키기 위한 테스트 전용 값.
+# compose 에서 빈 값으로 넘어오는 경우도 있으므로 setdefault 가 아니라 빈 값이면 덮어쓴다.
+if not os.environ.get("ADMIN_PIN"):
+    os.environ["ADMIN_PIN"] = "pytest-only-admin-pin"
+
 import pytest
 from fastapi.testclient import TestClient
 

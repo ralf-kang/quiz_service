@@ -37,7 +37,9 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://webservice_user:webservice_pass@db:5432/webservice_db
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      ADMIN_PIN: ${ADMIN_PIN:?ADMIN_PIN must be set}
+      # 필수. 비었거나 옛 기본값(admin1234)이면 앱이 기동 단계에서 멈춘다(app/startup_env.py).
+      # compose 보간에서 막지 않는 이유: db 만 띄우거나 run-tests.sh 를 돌릴 때까지 막히지 않게.
+      ADMIN_PIN: ${ADMIN_PIN:-}
       AUTO_GEN_ENABLED: "true"
       APP_VERSION: ${APP_VERSION:-dev}
       APP_UPDATED: ${APP_UPDATED:-}

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Header, Request
 
 from ..config import settings
+from ..startup_env import env_problem
 from ..services import auto_gen
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -24,7 +25,8 @@ _ACTIVE_ADMIN_TOKENS = set()
 
 
 def _get_admin_pin() -> str:
-    return os.environ.get("ADMIN_PIN", "admin1234")
+    # 코드 기본값 없음. 비었거나 옛 기본값이면 기동 단계(app.startup_env)에서 막힌다.
+    return os.environ.get("ADMIN_PIN", "")
 
 
 def _is_loopback(request: Request) -> bool:
@@ -140,7 +142,9 @@ def admin_login(req: AdminLoginRequest, request: Request):
     """관리자 PIN 검증 후 세션 토큰 발급 (IP 기준 시도 횟수 제한)."""
     ip = _client_ip(request)
     expected_pin = _get_admin_pin()
-    retry_after, ok = _login_limiter.attempt(ip, lambda: req.pin == expected_pin)
+    # 기동 검사를 우회한 경우(테스트 등)에도 빈 PIN 이나 옛 기본값으로는 로그인되지 않게 한다.
+    pin_usable = env_problem("ADMIN_PIN") is None
+    retry_after, ok = _login_limiter.attempt(ip, lambda: pin_usable and req.pin == expected_pin)
     if retry_after:
         raise HTTPException(
             status_code=429,
