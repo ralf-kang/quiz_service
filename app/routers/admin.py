@@ -131,9 +131,17 @@ _login_limiter = _LoginRateLimiter(
 )
 
 
+def _pin_matches(given: str, expected: str) -> bool:
+    # 상수 시간 비교. str 그대로 넘기면 비ASCII 입력에서 TypeError 가 나므로 bytes 로 비교한다.
+    return secrets.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
+
+
 def _client_ip(request: Request) -> str:
-    # X-Forwarded-For 는 위조 가능하므로 보지 않는다. 리버스 프록시 뒤에 두면
-    # 모든 요청이 프록시 IP 하나로 묶인다는 점에 유의.
+    # 이 함수가 X-Forwarded-For 를 직접 읽지는 않지만, uvicorn 은 기본값
+    # (proxy_headers=True, forwarded_allow_ips=127.0.0.1)으로 127.0.0.1 에서 온 요청의
+    # X-Forwarded-For 값을 request.client.host 에 대신 넣어 준다. 그러면 IP 기준 잠금을
+    # 헤더 위조로 우회할 수 있으므로 Dockerfile·docker-compose.yml 의 uvicorn 은
+    # --no-proxy-headers 로 띄운다(앞단 프록시 없음). 실행 방식을 바꿀 때 이 옵션을 유지할 것.
     return (request.client.host if request.client else "") or "unknown"
 
 
@@ -144,7 +152,7 @@ def admin_login(req: AdminLoginRequest, request: Request):
     expected_pin = _get_admin_pin()
     # 기동 검사를 우회한 경우(테스트 등)에도 빈 PIN 이나 옛 기본값으로는 로그인되지 않게 한다.
     pin_usable = env_problem("ADMIN_PIN") is None
-    retry_after, ok = _login_limiter.attempt(ip, lambda: pin_usable and req.pin == expected_pin)
+    retry_after, ok = _login_limiter.attempt(ip, lambda: pin_usable and _pin_matches(req.pin, expected_pin))
     if retry_after:
         raise HTTPException(
             status_code=429,

@@ -56,12 +56,14 @@ services:
         # 로그 유실 문제가 재발했다. FIFO로 uvicorn을 PID 1로 유지하면서 tee는 백그라운드에서
         # fifo를 읽어 stdout(docker logs)과 파일에 동시에 쓰게 한다. mkfifo 앞 존재 체크는
         # 컨테이너가 재사용될 때도 멱등하게 만들기 위함.
+        # --no-proxy-headers: X-Forwarded-For 로 request.client.host 를 바꾸지 못하게 한다
+        # (관리자 로그인 IP 잠금 우회 차단, Dockerfile CMD 와 동일하게 유지).
         if [ -w /var/log/webservice ]; then
           [ -p /tmp/logpipe ] || mkfifo /tmp/logpipe
           tee -a /var/log/webservice/quiz_service-3501.log < /tmp/logpipe &
-          exec uvicorn app.main:app --host 0.0.0.0 --port 8000 > /tmp/logpipe 2>&1
+          exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-proxy-headers > /tmp/logpipe 2>&1
         else
-          exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+          exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-proxy-headers
         fi
     ports:
       - "3501:8000"

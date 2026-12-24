@@ -155,3 +155,48 @@ def test_concurrent_attempts_cannot_exceed_limit():
     assert len(evaluated) == 5
     assert sum(1 for retry, ok in results if retry) == 15
     assert not any(ok for _, ok in results)
+
+
+# ---------------------------------------------------------------------------
+# 정책 고정: 상수를 모듈에서 읽지 않고 리터럴로 단언한다(5회 / 900초 변이 검출).
+# ---------------------------------------------------------------------------
+def test_policy_constants_are_pinned():
+    assert admin.ADMIN_LOGIN_MAX_FAILURES == 5
+    assert admin.ADMIN_LOGIN_WINDOW_SEC == 900
+    assert admin.ADMIN_LOGIN_LOCKOUT_SEC == 900
+    assert admin._login_limiter.max_failures == 5
+    assert admin._login_limiter.window_sec == 900
+    assert admin._login_limiter.lockout_sec == 900
+
+
+def test_policy_behaviour_with_literals(clock):
+    c = _client("10.0.2.1")
+    for _ in range(4):
+        assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    clock.advance(899)  # 900초 창 안: 다섯 번째 실패에서 잠겨야 한다
+    assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    r = c.post("/api/admin/login", json=RIGHT)
+    assert r.status_code == 429
+    assert r.headers["Retry-After"] == "900"
+    clock.advance(899)
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 429
+    clock.advance(1)
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 200
+
+
+@pytest.mark.parametrize("pin", ["관리자", "\u00e9", "x" * 1000])
+def test_non_ascii_or_long_pin_is_401_not_500(clock, pin):
+    assert _client("10.0.2.2").post("/api/admin/login", json={"pin": pin}).status_code == 401
+
+
+def test_pin_compare_uses_compare_digest(clock, monkeypatch):
+    calls = []
+    real = admin.secrets.compare_digest
+
+    def spy(a, b):
+        calls.append((type(a), type(b)))
+        return real(a, b)
+
+    monkeypatch.setattr(admin.secrets, "compare_digest", spy)
+    assert _client("10.0.2.3").post("/api/admin/login", json=RIGHT).status_code == 200
+    assert calls == [(bytes, bytes)]
