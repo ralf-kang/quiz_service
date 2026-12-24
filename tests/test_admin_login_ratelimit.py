@@ -1,0 +1,121 @@
+"""POST /api/admin/login 시도 횟수 제한 테스트 (IP 기준 + 잠금 시간)."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.routers import admin
+
+TEST_PIN = "test-pin-0000"
+WRONG = {"pin": "wrong"}
+RIGHT = {"pin": TEST_PIN}
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, sec: float) -> None:
+        self.now += sec
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    monkeypatch.setenv("ADMIN_PIN", TEST_PIN)
+    c = FakeClock()
+    monkeypatch.setattr(admin._login_limiter, "clock", c)
+    admin._login_limiter.clear()
+    admin._ACTIVE_ADMIN_TOKENS.clear()
+    yield c
+    admin._login_limiter.clear()
+    admin._ACTIVE_ADMIN_TOKENS.clear()
+
+
+def _client(ip: str) -> TestClient:
+    return TestClient(app, client=(ip, 50000))
+
+
+MAX = admin.ADMIN_LOGIN_MAX_FAILURES
+LOCK = admin.ADMIN_LOGIN_LOCKOUT_SEC
+
+
+def test_correct_pin_still_works(clock):
+    r = _client("10.0.0.1").post("/api/admin/login", json=RIGHT)
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["token"].startswith("adm_")
+
+
+def test_lockout_after_max_failures(clock):
+    c = _client("10.0.0.2")
+    for _ in range(MAX):
+        assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    r = c.post("/api/admin/login", json=WRONG)
+    assert r.status_code == 429
+    assert int(r.headers["Retry-After"]) == LOCK
+
+
+def test_correct_pin_rejected_while_locked(clock):
+    c = _client("10.0.0.3")
+    for _ in range(MAX):
+        c.post("/api/admin/login", json=WRONG)
+    r = c.post("/api/admin/login", json=RIGHT)
+    assert r.status_code == 429
+    assert "token" not in r.text
+
+
+def test_lock_expires(clock):
+    c = _client("10.0.0.4")
+    for _ in range(MAX):
+        c.post("/api/admin/login", json=WRONG)
+    clock.advance(LOCK - 1)
+    r = c.post("/api/admin/login", json=RIGHT)
+    assert r.status_code == 429
+    assert r.headers["Retry-After"] == "1"
+    clock.advance(1)
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 200
+
+
+def test_counter_restarts_after_lock_expires(clock):
+    c = _client("10.0.0.5")
+    for _ in range(MAX):
+        c.post("/api/admin/login", json=WRONG)
+    clock.advance(LOCK)
+    # 풀린 직후 한 번 틀렸다고 바로 다시 잠기지 않는다.
+    assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 200
+
+
+def test_success_resets_failures(clock):
+    c = _client("10.0.0.6")
+    for _ in range(MAX - 1):
+        assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 200
+    for _ in range(MAX - 1):
+        assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 200
+
+
+def test_failures_outside_window_are_forgotten(clock):
+    c = _client("10.0.0.7")
+    for _ in range(MAX - 1):
+        c.post("/api/admin/login", json=WRONG)
+    clock.advance(admin.ADMIN_LOGIN_WINDOW_SEC)
+    assert c.post("/api/admin/login", json=WRONG).status_code == 401
+    assert c.post("/api/admin/login", json=RIGHT).status_code == 200
+
+
+def test_other_ip_not_affected(clock):
+    attacker = _client("10.0.0.8")
+    for _ in range(MAX):
+        attacker.post("/api/admin/login", json=WRONG)
+    assert attacker.post("/api/admin/login", json=RIGHT).status_code == 429
+    assert _client("10.0.0.9").post("/api/admin/login", json=RIGHT).status_code == 200
+
+
+def test_default_pin_unchanged_when_env_missing(clock, monkeypatch):
+    monkeypatch.delenv("ADMIN_PIN", raising=False)
+    assert admin._get_admin_pin() == "admin1234"

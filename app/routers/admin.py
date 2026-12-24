@@ -3,8 +3,11 @@
 일반 익명 사용자에게는 노출되지 않으며, 관리자 로그인(PIN 인증)을 통과한 세션에 한해
 Google Drive 동기화, MCP 상태, 시스템 모니터링 정보를 제공합니다.
 """
+import math
 import os
 import secrets
+import threading
+import time
 from typing import Optional
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Header, Request
@@ -49,14 +52,100 @@ class AdminLoginResponse(BaseModel):
     msg: str
 
 
+class _LoginRateLimiter:
+    """IP 기준 관리자 로그인 시도 횟수 제한 (인메모리, 단일 인스턴스 전제).
+
+    규칙: 같은 IP 에서 ``window_sec`` 안에 ``max_failures`` 번 실패하면 그 IP 를
+    ``lockout_sec`` 동안 잠근다. 잠긴 동안에는 PIN 을 평가하지 않고 429 를 돌려준다
+    (맞는 PIN 도 거부). 로그인에 성공하면 그 IP 의 실패 기록을 지운다.
+    """
+
+    def __init__(self, max_failures: int, window_sec: float, lockout_sec: float, clock=time.monotonic):
+        self.max_failures = max_failures
+        self.window_sec = window_sec
+        self.lockout_sec = lockout_sec
+        self.clock = clock
+        self._lock = threading.Lock()
+        # ip -> {"first": 첫 실패 시각, "count": 실패 횟수, "locked_until": 잠금 해제 시각}
+        self._entries: dict = {}
+
+    def _prune(self, now: float) -> None:
+        expired = [
+            ip for ip, e in self._entries.items()
+            if e["locked_until"] <= now and now - e["first"] >= self.window_sec
+        ]
+        for ip in expired:
+            del self._entries[ip]
+
+    def retry_after(self, ip: str) -> int:
+        """잠겨 있으면 남은 초(올림, 최소 1), 아니면 0."""
+        with self._lock:
+            now = self.clock()
+            self._prune(now)
+            e = self._entries.get(ip)
+            if e and e["locked_until"] > now:
+                return max(1, math.ceil(e["locked_until"] - now))
+            return 0
+
+    def record_failure(self, ip: str) -> None:
+        with self._lock:
+            now = self.clock()
+            e = self._entries.get(ip)
+            if e is None or now - e["first"] >= self.window_sec:
+                e = {"first": now, "count": 0, "locked_until": 0.0}
+                self._entries[ip] = e
+            e["count"] += 1
+            if e["count"] >= self.max_failures:
+                e["locked_until"] = now + self.lockout_sec
+                # 잠금이 풀리면 처음부터 다시 센다.
+                e["first"] = now + self.lockout_sec - self.window_sec
+                e["count"] = 0
+
+    def reset(self, ip: str) -> None:
+        with self._lock:
+            self._entries.pop(ip, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+ADMIN_LOGIN_MAX_FAILURES = 5
+ADMIN_LOGIN_WINDOW_SEC = 15 * 60
+ADMIN_LOGIN_LOCKOUT_SEC = 15 * 60
+
+_login_limiter = _LoginRateLimiter(
+    max_failures=ADMIN_LOGIN_MAX_FAILURES,
+    window_sec=ADMIN_LOGIN_WINDOW_SEC,
+    lockout_sec=ADMIN_LOGIN_LOCKOUT_SEC,
+)
+
+
+def _client_ip(request: Request) -> str:
+    # X-Forwarded-For 는 위조 가능하므로 보지 않는다. 리버스 프록시 뒤에 두면
+    # 모든 요청이 프록시 IP 하나로 묶인다는 점에 유의.
+    return (request.client.host if request.client else "") or "unknown"
+
+
 @router.post("/login", response_model=AdminLoginResponse)
-def admin_login(req: AdminLoginRequest):
-    """관리자 PIN 검증 후 세션 토큰 발급."""
+def admin_login(req: AdminLoginRequest, request: Request):
+    """관리자 PIN 검증 후 세션 토큰 발급 (IP 기준 시도 횟수 제한)."""
+    ip = _client_ip(request)
+    retry_after = _login_limiter.retry_after(ip)
+    if retry_after:
+        raise HTTPException(
+            status_code=429,
+            detail="로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     expected_pin = _get_admin_pin()
     if req.pin == expected_pin:
+        _login_limiter.reset(ip)
         token = "adm_" + secrets.token_hex(16)
         _ACTIVE_ADMIN_TOKENS.add(token)
         return AdminLoginResponse(ok=True, token=token, msg="관리자 인증에 성공하였습니다.")
+    _login_limiter.record_failure(ip)
     raise HTTPException(status_code=401, detail="관리자 PIN 번호가 올바르지 않습니다.")
 
 
