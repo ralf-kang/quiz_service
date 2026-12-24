@@ -1080,34 +1080,22 @@ async function submitAdminLogin() {
       if (tabBtnAdmin) tabBtnAdmin.click();
       showToast("🔓 관리자 모드로 로그인되었습니다.");
     } else {
-      // Offline fallback: if pin is admin1234
-      if (pin === "admin1234") {
-        adminToken = "admin_offline_token";
-        sessionStorage.setItem("admin_token", adminToken);
-        if (adminLoginModal) adminLoginModal.style.display = "none";
-        revealAdminUI();
-        if (tabBtnAdmin) tabBtnAdmin.click();
-        showToast("🔓 관리자 모드로 로그인되었습니다.");
-      } else {
-        if (adminLoginError) {
-          adminLoginError.textContent = "PIN 번호가 일치하지 않습니다.";
-          adminLoginError.style.display = "block";
-        }
+      let msg = "PIN 번호가 일치하지 않습니다.";
+      if (res.status === 429) {
+        const wait = parseInt(res.headers.get("Retry-After") || "", 10);
+        msg = Number.isFinite(wait)
+          ? `로그인 시도가 너무 많습니다. ${Math.ceil(wait / 60)}분 후 다시 시도해주세요.`
+          : "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.";
+      }
+      if (adminLoginError) {
+        adminLoginError.textContent = msg;
+        adminLoginError.style.display = "block";
       }
     }
   } catch (err) {
-    if (pin === "admin1234") {
-      adminToken = "admin_offline_token";
-      sessionStorage.setItem("admin_token", adminToken);
-      if (adminLoginModal) adminLoginModal.style.display = "none";
-      revealAdminUI();
-      if (tabBtnAdmin) tabBtnAdmin.click();
-      showToast("🔓 관리자 모드로 로그인되었습니다.");
-    } else {
-      if (adminLoginError) {
-        adminLoginError.textContent = "PIN 번호가 일치하지 않습니다.";
-        adminLoginError.style.display = "block";
-      }
+    if (adminLoginError) {
+      adminLoginError.textContent = "서버와 통신할 수 없습니다. 잠시 후 다시 시도해주세요.";
+      adminLoginError.style.display = "block";
     }
   }
 }
