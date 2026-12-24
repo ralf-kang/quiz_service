@@ -119,3 +119,27 @@ def test_other_ip_not_affected(clock):
 def test_default_pin_unchanged_when_env_missing(clock, monkeypatch):
     monkeypatch.delenv("ADMIN_PIN", raising=False)
     assert admin._get_admin_pin() == "admin1234"
+
+
+def test_concurrent_attempts_cannot_exceed_limit():
+    """동시에 몰려온 실패 시도도 정확히 max_failures 번만 PIN 평가가 이뤄져야 한다."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    limiter = admin._LoginRateLimiter(max_failures=5, window_sec=900, lockout_sec=900)
+    evaluated = []
+    guard = threading.Lock()
+
+    def slow_wrong_pin() -> bool:
+        with guard:
+            evaluated.append(1)
+        time.sleep(0.02)
+        return False
+
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        results = list(ex.map(lambda _: limiter.attempt("10.9.9.9", slow_wrong_pin), range(20)))
+
+    assert len(evaluated) == 5
+    assert sum(1 for retry, ok in results if retry) == 15
+    assert not any(ok for _, ok in results)

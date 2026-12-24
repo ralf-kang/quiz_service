@@ -77,33 +77,41 @@ class _LoginRateLimiter:
         for ip in expired:
             del self._entries[ip]
 
-    def retry_after(self, ip: str) -> int:
-        """잠겨 있으면 남은 초(올림, 최소 1), 아니면 0."""
+    def _retry_after_locked(self, ip: str, now: float) -> int:
+        e = self._entries.get(ip)
+        if e and e["locked_until"] > now:
+            return max(1, math.ceil(e["locked_until"] - now))
+        return 0
+
+    def _record_failure_locked(self, ip: str, now: float) -> None:
+        e = self._entries.get(ip)
+        if e is None or now - e["first"] >= self.window_sec:
+            e = {"first": now, "count": 0, "locked_until": 0.0}
+            self._entries[ip] = e
+        e["count"] += 1
+        if e["count"] >= self.max_failures:
+            e["locked_until"] = now + self.lockout_sec
+            # 잠금이 풀리면 처음부터 다시 센다.
+            e["first"] = now + self.lockout_sec - self.window_sec
+            e["count"] = 0
+
+    def attempt(self, ip: str, verify) -> tuple:
+        """잠금 확인 → ``verify()`` → 성공 시 초기화 / 실패 시 기록을 한 락 안에서 처리.
+
+        동시 요청이 잠금 확인만 먼저 통과해 한도를 넘겨 시도하는 경합을 막는다.
+        반환: ``(retry_after, ok)``. ``retry_after > 0`` 이면 잠김(verify 미호출).
+        """
         with self._lock:
             now = self.clock()
             self._prune(now)
-            e = self._entries.get(ip)
-            if e and e["locked_until"] > now:
-                return max(1, math.ceil(e["locked_until"] - now))
-            return 0
-
-    def record_failure(self, ip: str) -> None:
-        with self._lock:
-            now = self.clock()
-            e = self._entries.get(ip)
-            if e is None or now - e["first"] >= self.window_sec:
-                e = {"first": now, "count": 0, "locked_until": 0.0}
-                self._entries[ip] = e
-            e["count"] += 1
-            if e["count"] >= self.max_failures:
-                e["locked_until"] = now + self.lockout_sec
-                # 잠금이 풀리면 처음부터 다시 센다.
-                e["first"] = now + self.lockout_sec - self.window_sec
-                e["count"] = 0
-
-    def reset(self, ip: str) -> None:
-        with self._lock:
-            self._entries.pop(ip, None)
+            retry_after = self._retry_after_locked(ip, now)
+            if retry_after:
+                return retry_after, False
+            if verify():
+                self._entries.pop(ip, None)
+                return 0, True
+            self._record_failure_locked(ip, now)
+            return 0, False
 
     def clear(self) -> None:
         with self._lock:
@@ -131,21 +139,18 @@ def _client_ip(request: Request) -> str:
 def admin_login(req: AdminLoginRequest, request: Request):
     """관리자 PIN 검증 후 세션 토큰 발급 (IP 기준 시도 횟수 제한)."""
     ip = _client_ip(request)
-    retry_after = _login_limiter.retry_after(ip)
+    expected_pin = _get_admin_pin()
+    retry_after, ok = _login_limiter.attempt(ip, lambda: req.pin == expected_pin)
     if retry_after:
         raise HTTPException(
             status_code=429,
             detail="로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.",
             headers={"Retry-After": str(retry_after)},
         )
-
-    expected_pin = _get_admin_pin()
-    if req.pin == expected_pin:
-        _login_limiter.reset(ip)
+    if ok:
         token = "adm_" + secrets.token_hex(16)
         _ACTIVE_ADMIN_TOKENS.add(token)
         return AdminLoginResponse(ok=True, token=token, msg="관리자 인증에 성공하였습니다.")
-    _login_limiter.record_failure(ip)
     raise HTTPException(status_code=401, detail="관리자 PIN 번호가 올바르지 않습니다.")
 
 
