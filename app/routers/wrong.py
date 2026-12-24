@@ -7,6 +7,7 @@ from ..db import get_db
 from ..deps import ensure_user
 from ..services import quiz_gen
 from ..services.llm import LLMUnavailableError
+from .admin import require_admin
 
 
 router = APIRouter(prefix="/api", tags=["wrong"])
@@ -154,7 +155,7 @@ def wrong_delete(question_id: int, user_id: str = Query(...), db: Session = Depe
     return {"deleted": question_id}
 
 
-@router.delete("/user/{user_id}")
+@router.delete("/user/{user_id}", dependencies=[Depends(require_admin)])
 def user_delete(user_id: str, db: Session = Depends(get_db)):
     u = db.get(models.User, user_id)
     if u is None:

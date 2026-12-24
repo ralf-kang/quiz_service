@@ -21,7 +21,13 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
 # 메모리 기반 관리자 활성 세션 토큰 저장소 (단일 인스턴스)
-_ACTIVE_ADMIN_TOKENS = set()
+_ACTIVE_ADMIN_TOKENS: dict[str, float] = {}  # 토큰 -> 만료 시각(_token_clock 기준)
+
+# 토큰 유효기간: 발급 시점부터 절대값. 사용해도 연장하지 않는다.
+ADMIN_TOKEN_TTL_SEC = 8 * 60 * 60
+
+# 시험에서 monkeypatch 할 수 있도록 호출 시점에 모듈 속성으로 읽는다.
+_token_clock = time.monotonic
 
 
 def _get_admin_pin() -> str:
@@ -39,9 +45,20 @@ def _is_loopback(request: Request) -> bool:
 def _verify_admin(request: Request, x_admin_token: Optional[str] = Header(None)) -> bool:
     if _is_loopback(request):
         return True
-    if x_admin_token and x_admin_token in _ACTIVE_ADMIN_TOKENS:
-        return True
+    if x_admin_token:
+        exp = _ACTIVE_ADMIN_TOKENS.get(x_admin_token)
+        if exp is not None:
+            if _token_clock() >= exp:
+                _ACTIVE_ADMIN_TOKENS.pop(x_admin_token, None)
+                return False
+            return True
     return False
+
+
+def require_admin(request: Request, x_admin_token: Optional[str] = Header(None)) -> None:
+    """라우트 dependencies 용 관리자 가드. 통과하지 못하면 403."""
+    if not _verify_admin(request, x_admin_token):
+        raise HTTPException(403, "관리자 로그인이 필요한 기능입니다.")
 
 
 class AdminLoginRequest(BaseModel):
@@ -161,7 +178,7 @@ def admin_login(req: AdminLoginRequest, request: Request):
         )
     if ok:
         token = "adm_" + secrets.token_hex(16)
-        _ACTIVE_ADMIN_TOKENS.add(token)
+        _ACTIVE_ADMIN_TOKENS[token] = _token_clock() + ADMIN_TOKEN_TTL_SEC
         return AdminLoginResponse(ok=True, token=token, msg="관리자 인증에 성공하였습니다.")
     raise HTTPException(status_code=401, detail="관리자 PIN 번호가 올바르지 않습니다.")
 
@@ -169,8 +186,8 @@ def admin_login(req: AdminLoginRequest, request: Request):
 @router.post("/logout")
 def admin_logout(x_admin_token: Optional[str] = Header(None)):
     """관리자 세션 만료."""
-    if x_admin_token and x_admin_token in _ACTIVE_ADMIN_TOKENS:
-        _ACTIVE_ADMIN_TOKENS.remove(x_admin_token)
+    if x_admin_token:
+        _ACTIVE_ADMIN_TOKENS.pop(x_admin_token, None)
     return {"ok": True, "msg": "로그아웃되었습니다."}
 
 
