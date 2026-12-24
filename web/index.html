@@ -1,243 +1,374 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ko">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>모의고사 웹서비스</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>⚡ 자격증 문제은행 & 모의고사 스튜디오 (Google NotebookLM 보조 파트너)</title>
+  <link rel="stylesheet" href="style.css?v=20261109_v2" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" />
 </head>
 <body>
-  <header>
-    <button id="nav-toggle" class="nav-toggle" aria-label="사이드바 열기" aria-expanded="false" aria-controls="sidebar">☰</button>
-    <h1>📝 모의고사 웹서비스</h1>
-    <div class="user-bar">
-      <label>사용자 ID
-        <input id="user-id" list="user-id-options" placeholder="ID 입력" autocomplete="off" />
-        <datalist id="user-id-options"></datalist>
-      </label>
-      <div id="known-users-quick" class="quick-users" hidden></div>
-      <button id="login-btn" class="primary">로그인</button>
-      <button id="logout-btn" hidden>로그아웃</button>
-      <span id="login-state" class="hint">미로그인</span>
-      <button id="claude-login" class="claude-btn" title="Anthropic Claude 인증">
-        <span class="claude-icon">🔑</span>
-        <span id="claude-label">Claude 로그인</span>
-      </button>
-      <span class="hint" id="llm-status">LLM 상태 확인 중…</span>
-    </div>
-  </header>
-
-  <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
-  <main>
-    <aside id="sidebar">
-      <section id="gate-1" class="step">
-        <h3><span class="step-num">①</span> 테스트 타입 (분류)</h3>
-        <p class="step-desc">과거에 만든 테스트 타입을 선택하거나 새로 생성하세요.</p>
-        <label>테스트 타입 선택
-          <select id="test-type-select">
-            <option value="" disabled selected>— 선택하세요 —</option>
-            <option value="__new__">＋ 새 테스트 타입 만들기…</option>
-          </select>
-        </label>
-        <div id="test-type-new-row" hidden>
-          <label>새 테스트 타입 이름
-            <input id="test-type-new" placeholder="예: 정보처리기사 / ISMS-P / 쿠버네티스" autocomplete="off" />
-          </label>
-        </div>
-        <button id="select-test-type" class="primary">선택/생성</button>
-        <div id="active-test-type" class="active-pill" hidden></div>
-      </section>
-
-      <section id="gate-2" class="step disabled">
-        <h3><span class="step-num">②</span> 강의노트 (출제 범위)</h3>
-        <p class="step-desc">테스트 타입 안의 모든 노트가 디폴트로 출제 범위에 포함됩니다. 체크 해제로 제외하세요.</p>
-        <div class="doc-checklist-bar">
-          <button id="doc-check-all" class="mini-btn" disabled>전체 체크</button>
-          <button id="doc-uncheck-all" class="mini-btn" disabled>전체 해제</button>
-          <span id="doc-checklist-summary" class="hint" style="margin-left:auto;font-size:11px;color:#6b7280"></span>
-        </div>
-        <div id="doc-checklist" class="doc-checklist">
-          <div class="hint" style="font-size:11px;color:#9ca3af">— 업로드 후 표시됩니다 —</div>
-        </div>
-        <details class="upload-details">
-          <summary>＋ 새 강의노트 업로드 (다중 파일 가능)</summary>
-          <input type="file" id="file" accept=".pdf,.docx,.md,.txt,application/pdf" multiple disabled />
-          <button id="upload-btn" disabled>업로드</button>
-          <div id="upload-progress" class="hint" style="font-size:11px;color:#2563eb;margin-top:4px" hidden></div>
-        </details>
-      </section>
-
-      <section id="gate-3" class="step disabled">
-        <h3><span class="step-num">③</span> 출제 옵션</h3>
-        <div class="opt-grid">
-          <label class="opt-cell">문항
-            <input type="number" id="n" min="1" max="20" value="5" disabled />
-          </label>
-          <label class="opt-cell">객관식
-            <input type="number" id="mcq" min="0" max="20" value="4" disabled />
-          </label>
-          <label class="opt-cell">주관식
-            <input type="number" id="short" min="0" max="20" value="1" disabled />
-          </label>
-        </div>
-        <label class="opt-block">난이도
-          <select id="difficulty" disabled>
-            <option value="하">하 — 기본 개념 확인 위주</option>
-            <option value="중" selected>중 — 표준 응시 난이도</option>
-            <option value="상">상 — 50문장+ 지문 · 단순 암기로 풀 수 없음</option>
-            <option value="최상">최상 — 70문장+ 지문 · 다단계 추론</option>
-          </select>
-          <span class="hint" id="difficulty-hint" style="font-size:11px;color:#6b7280;display:block;margin-top:2px"></span>
-        </label>
-
-        <label class="opt-block">스타일 (다중 선택)
-          <div id="style-chips" class="style-chips"></div>
-          <div class="custom-style-row">
-            <select id="style-custom-saved" disabled>
-              <option value="" disabled selected>＋ 저장된 사용자 정의 스타일…</option>
-            </select>
-            <input id="style-custom" type="text" placeholder="새 스타일 입력 후 Enter" disabled />
-          </div>
-          <input type="hidden" id="style" value="기출" />
-        </label>
-
-        <details class="opt-extra">
-          <summary>추가 지시 (선택)</summary>
-          <textarea id="extra" placeholder="예: 사례형 문제 위주, 보안 영역 가중" disabled></textarea>
-        </details>
-
-        <button id="generate-btn" class="primary" disabled>출제하기</button>
-      </section>
-
-      <section>
-        <h3>📂 테스트 히스토리</h3>
-        <div class="history-toolbar">
-          <input id="history-search" type="search" placeholder="🔍 메모/날짜/점수로 필터" autocomplete="off" />
-          <button id="refresh-tree" class="mini-btn" title="새로고침">↻</button>
-        </div>
-        <div id="history-recent" class="history-recent"></div>
-        <div id="history-groups" class="history-groups"></div>
-      </section>
-
-      <section>
-        <h3>⚠️ 약점 노트</h3>
-        <div id="wrong-summary" class="wrong-summary"></div>
-        <div class="wrong-toolbar">
-          <button id="wrong-sort-recent" class="seg-btn active" data-sort="recent">최근 오답</button>
-          <button id="wrong-sort-mastery" class="seg-btn" data-sort="mastery">마스터리 낮은 순</button>
-        </div>
-        <button id="practice-btn" disabled>약점 강화 학습 (3문항)</button>
-        <button id="reset-user" class="danger" disabled>현재 사용자 데이터 전체 삭제</button>
-        <div id="topics"></div>
-        <div id="wrong-list" class="wrong-cards"></div>
-      </section>
-    </aside>
-
-    <article id="board">
-      <!-- 우측 상단 대시보드 — 위젯 그리드 -->
-      <section class="dashboard" id="dashboard">
-        <div class="dashboard-header">
-          <strong>📊 대시보드</strong>
-          <span class="hint" id="dashboard-hint">로그인 후 학습 현황이 표시됩니다.</span>
-          <button id="refresh-dashboard" class="mini">↻</button>
-        </div>
-        <div id="widget-grid" class="widget-grid">
-          <!-- W1 총 세션 -->
-          <div class="widget" id="w-sessions">
-            <div class="widget-head">세션</div>
-            <div class="widget-big" id="w-sessions-big">—</div>
-            <div class="widget-sub" id="w-sessions-sub">로그인 필요</div>
-            <div class="sparkline" id="w-sessions-spark"></div>
-          </div>
-          <!-- W2 평균 점수 -->
-          <div class="widget" id="w-score">
-            <div class="widget-head">정답률</div>
-            <div class="widget-big" id="w-score-big">—</div>
-            <div class="widget-sub" id="w-score-sub">직전 세션 대비 변화</div>
-          </div>
-          <!-- W3 마스터리 진척 -->
-          <div class="widget" id="w-mastery">
-            <div class="widget-head">마스터리</div>
-            <div class="stack-bar" id="w-mastery-bar"></div>
-            <div class="widget-sub" id="w-mastery-sub">5단계 분포</div>
-          </div>
-          <!-- W4 약점 Top3 -->
-          <div class="widget" id="w-weak">
-            <div class="widget-head">약점 TOP 3</div>
-            <ol class="widget-list" id="w-weak-list"><li class="widget-empty">데이터 없음</li></ol>
-          </div>
-          <!-- W5 범위 커버리지 -->
-          <div class="widget" id="w-coverage">
-            <div class="widget-head">범위 커버리지</div>
-            <div class="donut-wrap">
-              <svg id="w-coverage-donut" viewBox="0 0 60 60" width="80" height="80" aria-label="coverage">
-                <circle cx="30" cy="30" r="24" fill="none" stroke="#e5e7eb" stroke-width="8"/>
-                <circle id="w-coverage-arc" cx="30" cy="30" r="24" fill="none" stroke="#2563eb" stroke-width="8"
-                        stroke-dasharray="0 999" stroke-linecap="round" transform="rotate(-90 30 30)"/>
-                <text id="w-coverage-text" x="30" y="34" text-anchor="middle" font-size="11" fill="#1f2937">—</text>
-              </svg>
-              <div class="widget-sub" id="w-coverage-sub">테스트 타입 선택</div>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-left">
+        <div class="logo-icon" id="exam-icon">⚡</div>
+        <div>
+          <div class="exam-picker-row">
+            <h1 id="app-title">전기기사 문제은행 & 모의고사 스튜디오</h1>
+            <div class="exam-select-wrapper">
+              <select id="exam-select" class="select-exam">
+                <option value="전기기사" selected>⚡ 전기기사 (22개 회차 수집완료)</option>
+                <option value="정보처리기사">💻 정보처리기사</option>
+                <option value="정보보안기사">🛡️ 정보보안기사</option>
+                <option value="ISMS-P">🔒 ISMS-P 인증심사원</option>
+                <option value="custom">➕ 직접 입력 / 새 시험 종목 추가...</option>
+              </select>
             </div>
           </div>
-          <!-- W6 최근 활동 -->
-          <div class="widget" id="w-recent">
-            <div class="widget-head">최근 활동</div>
-            <div class="mini-line" id="w-recent-line"></div>
-            <div class="widget-sub" id="w-recent-sub">최근 5세션 점수</div>
+          <p class="subtitle" id="app-subtitle">v2.0 문제은행 집중 · Google NotebookLM 보조 파트너 · 인앱 CBT 실시간 풀이 & 오답노트 연구소</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a href="https://notebooklm.google.com" target="_blank" rel="noopener" class="btn btn-outline">
+          🔗 NotebookLM 열기
+        </a>
+        <button id="btn-admin-modal-open" class="btn btn-secondary">
+          🔒 관리자 모드
+        </button>
+      </div>
+    </header>
+
+    <!-- Custom Exam Modal / Bar -->
+    <div id="custom-exam-bar" class="custom-exam-bar" style="display:none">
+      <div class="custom-exam-inner">
+        <span>새 시험 종목명:</span>
+        <input type="text" id="custom-exam-name" placeholder="예: 소방설비기사(전기), 산업안전기사, AWS-SAA" />
+        <span>과목 목록 (쉼표 구분):</span>
+        <input type="text" id="custom-exam-subjects" placeholder="예: 1과목 소방원론, 2과목 소방유체역학, 3과목 소방관계법규" />
+        <button id="btn-add-custom-exam" class="btn btn-sm btn-primary">적용</button>
+        <button id="btn-cancel-custom-exam" class="btn btn-sm btn-outline">취소</button>
+      </div>
+    </div>
+
+    <!-- Stats Bar -->
+    <div class="stats-bar">
+      <div class="stat-card">
+        <span class="stat-num" id="stat-sessions">22</span>
+        <span class="stat-label" id="stat-sessions-label">기출 회차 보관 중</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-num" id="stat-files">98</span>
+        <span class="stat-label">PDF / HWP 기출 원본</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-num highlight" id="stat-exam-name">전기기사</span>
+        <span class="stat-label">선택된 시험 종목</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-num danger" id="stat-wrongs">0</span>
+        <span class="stat-label">내 누적 오답노트</span>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs">
+      <button class="tab-btn" data-tab="tab-bank">📂 전체 기출문제 보관소</button>
+      <button class="tab-btn active" data-tab="tab-studio">🎯 모의고사 스튜디오 (2-Way 하이브리드)</button>
+      <button class="tab-btn" data-tab="tab-vault">💡 오답노트 & 핵심 키워드 연구소</button>
+      <button class="tab-btn" id="tab-btn-admin" data-tab="tab-admin" style="display:none">⚙️ 관리자 콘솔</button>
+    </nav>
+
+    <!-- ================================================================= -->
+    <!-- Tab 1: Question Bank Explorer (문제은행 역할 집중) -->
+    <!-- ================================================================= -->
+    <main id="tab-bank" class="tab-content">
+      <!-- Bundles Card -->
+      <section class="section-card">
+        <div class="section-title-row">
+          <h2 id="bundle-section-title">📦 <span class="current-exam-title">전기기사</span> NotebookLM 전용 통합 소스 번들</h2>
+          <span class="badge badge-info">NotebookLM 50개 소스 한도 최적화</span>
+        </div>
+        <p class="section-desc">기출문제와 해설집을 최적 크기로 병합한 번들입니다. 다운로드하여 NotebookLM에 업로드하거나 학습용으로 직접 열람하세요.</p>
+        <div class="bundle-grid" id="bundle-grid"></div>
+      </section>
+
+      <!-- Exam Archive Table -->
+      <section class="section-card">
+        <div class="section-title-row">
+          <h2 id="bank-section-title">📂 <span class="current-exam-title">전기기사</span> 연도별 기출문제 보관소</h2>
+          <div class="search-box">
+            <input type="text" id="bank-search" placeholder="🔍 연도, 회차, 과목 검색..." />
+          </div>
+        </div>
+
+        <div class="filter-pills" id="year-filters"></div>
+
+        <div class="table-container">
+          <table class="exam-table">
+            <thead>
+              <tr>
+                <th>시험일자</th>
+                <th>회차</th>
+                <th>규정 및 특징</th>
+                <th>교사용 / 해설집</th>
+                <th>학생용 (실전 모의고사)</th>
+                <th>원문 링크</th>
+              </tr>
+            </thead>
+            <tbody id="exam-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- ================================================================= -->
+    <!-- Tab 2: Quiz Studio (2-Way Hybrid: In-App CBT & NotebookLM Prompt) -->
+    <!-- ================================================================= -->
+    <main id="tab-studio" class="tab-content active">
+      <section class="section-card">
+        <div class="section-title-row">
+          <h2>🎯 <span class="current-exam-title">전기기사</span> 맞춤형 모의고사 출제 스튜디오</h2>
+          <span class="badge badge-accent">학사 / 석사 / 박사 · 단문 & 2~3단락 장문 지문형 지원</span>
+        </div>
+        <p class="section-desc">
+          NotebookLM의 <strong>'건초더미 효과(방대한 문서 업로드 시 최신 개정 규정과 세부 수식을 놓치는 현상)'</strong>를 방지하는
+          정밀 앵커링이 적용된 모의고사 엔진입니다. 웹 화면에서 바로 풀거나, 정밀 프롬프트를 복사하여 활용할 수 있습니다.
+        </p>
+
+        <!-- Builder Controls -->
+        <div class="prompt-builder">
+          <!-- 1. 과목 선택 -->
+          <div class="builder-row">
+            <label class="builder-label">1. 출제 과목 선택</label>
+            <div class="chip-group" id="subject-chips"></div>
+          </div>
+
+          <!-- 2. 난이도 선택 (학사 / 석사 / 박사) -->
+          <div class="builder-row">
+            <label class="builder-label">2. 출제 난이도 선택</label>
+            <div class="chip-group" id="difficulty-chips">
+              <button class="chip active" data-difficulty="bachelor">🎓 학사 수준 (기본 개념 & 빈출 기출 변형)</button>
+              <button class="chip" data-difficulty="master">🔬 석사 수준 (실무 응용 & 복합 계산)</button>
+              <button class="chip" data-difficulty="doctor">🏛️ 박사 수준 (심층 원리 & 규정 예외/신기술)</button>
+            </div>
+          </div>
+
+          <!-- 3. 문항 형식 선택 (단문형 vs 국어 언어영역형 2~3단락 장문장 지문) -->
+          <div class="builder-row">
+            <label class="builder-label">3. 문항 형식 선택</label>
+            <div class="chip-group" id="type-chips">
+              <button class="chip active" data-type="standard">📝 단문형 (표준 4지선다 기출 유형)</button>
+              <button class="chip" data-type="passage">📑 국어 언어영역형 장문장 (2~3단락 사례·보고서 지문 제시)</button>
+            </div>
+          </div>
+
+          <!-- 4. 건초더미 방지 장치 및 문항 수 -->
+          <div class="builder-row inline-row-split">
+            <div class="toggle-container">
+              <label class="toggle-label">
+                <input type="checkbox" id="chk-anti-haystack" checked />
+                <span class="toggle-text">🎯 <strong>건초더미 방지(Needle-Focus) 앵커 활성화</strong></span>
+              </label>
+              <span class="hint-inline">최신 KEC 개정 규범만 엄격 적용, 구 규정 배제</span>
+            </div>
+            <div class="count-selector">
+              <label class="builder-label">문항 수:</label>
+              <select id="prompt-count" class="select-box">
+                <option value="3">3문항 (신속 테스트)</option>
+                <option value="5" selected>5문항 (집중 학습용)</option>
+                <option value="10">10문항 (표준 모의고사)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 2-Way Execution Mode Selection -->
+          <div class="studio-action-bar">
+            <button id="btn-start-inapp-quiz" class="btn btn-primary btn-lg">
+              🚀 웹 인앱 모의고사 시작 (즉시 풀기 & 채점)
+            </button>
+            <button id="btn-copy-prompt" class="btn btn-outline btn-lg">
+              📋 NotebookLM 맞춤 프롬프트 복사
+            </button>
+          </div>
+
+          <!-- Interactive In-App Quiz Session Container -->
+          <div id="inapp-quiz-section" class="inapp-quiz-section" style="display:none">
+            <div class="quiz-session-header">
+              <div class="quiz-progress-text">
+                <span id="quiz-badge-info" class="badge badge-info">전기기사 · 학사 수준</span>
+                <span id="quiz-step-indicator">문항 1 / 5</span>
+              </div>
+              <div class="quiz-score-badge" id="quiz-live-score">정답 0 / 진행 0</div>
+            </div>
+
+            <!-- Question Card -->
+            <div class="quiz-question-card">
+              <!-- Passage box for 2~3 paragraph case studies -->
+              <div id="quiz-passage-box" class="quiz-passage-box" style="display:none">
+                <div class="passage-tag">📑 【사례 연구 / 기술 검토 보고서 지문】</div>
+                <div id="quiz-passage-content" class="passage-content"></div>
+              </div>
+
+              <!-- Question Stem -->
+              <div class="quiz-stem" id="quiz-stem-text"></div>
+
+              <!-- Choices (4 options) -->
+              <div class="quiz-choices" id="quiz-choices-container"></div>
+
+              <!-- Immediate Feedback & Deep Analysis Card -->
+              <div id="quiz-feedback-box" class="quiz-feedback-box" style="display:none">
+                <div class="feedback-status-row">
+                  <span id="feedback-result-icon"></span>
+                  <span id="feedback-result-title"></span>
+                </div>
+                
+                <div class="feedback-explanation">
+                  <h4>📖 정답 및 상세 해설</h4>
+                  <p id="feedback-explanation-text"></p>
+                </div>
+
+                <!-- 출제자 함정 분석 (핵심 요구사항) -->
+                <div class="feedback-trap-card">
+                  <h4>⚠️ 출제자 함정 분석 (Why it's a Trap)</h4>
+                  <p id="feedback-trap-text"></p>
+                </div>
+
+                <!-- 핵심 키워드 & 공식 Flashcard -->
+                <div class="feedback-keyword-card">
+                  <h4>🔑 핵심 이론 키워드 & 공식</h4>
+                  <div class="keyword-tags" id="feedback-keywords-container"></div>
+                  <div class="formula-box" id="feedback-formula-box" style="display:none">
+                    <code>공식: <span id="feedback-formula-text"></span></code>
+                  </div>
+                </div>
+
+                <div class="feedback-actions">
+                  <button id="btn-quiz-next" class="btn btn-primary">다음 문제 풀기 ▶</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- NotebookLM Prompt Output Area -->
+          <div class="prompt-output-box" id="prompt-output-container">
+            <div class="prompt-output-header">
+              <span>Google NotebookLM 맞춤형 주입 프롬프트 (Gemini 1.5 Pro 최적화)</span>
+              <span class="badge badge-info">건초더미 방지 태그 주입됨</span>
+            </div>
+            <textarea id="prompt-textarea" readonly></textarea>
+            <div class="prompt-footer-hint">
+              💡 <strong>NotebookLM 활용법</strong>: [프롬프트 복사] ➔ <a href="https://notebooklm.google.com" target="_blank">NotebookLM</a> 열기 ➔ 기출 소스 선택 후 채팅창에 <kbd>Ctrl</kbd> + <kbd>V</kbd> 입력 ➔ 팟캐스트 및 모의고사 출제 실행
+            </div>
           </div>
         </div>
       </section>
+    </main>
 
-      <!-- 시험 범위 분석 -->
-      <section class="dashboard" id="scope-dashboard" hidden>
-        <div class="dashboard-header">
-          <strong>📚 시험 범위 분석</strong>
-          <span class="hint" id="scope-summary"></span>
-          <button id="refresh-scope" class="mini" title="시험 범위·노트 토픽 재분석 (LLM 호출)">🔄</button>
+    <!-- ================================================================= -->
+    <!-- Tab 3: Wrong Answers & Key Concept Vault (오답노트 연구소) -->
+    <!-- ================================================================= -->
+    <main id="tab-vault" class="tab-content">
+      <section class="section-card">
+        <div class="section-title-row">
+          <h2>💡 오답노트 & 핵심 키워드 연구소</h2>
+          <button id="btn-clear-wrongs" class="btn btn-sm btn-outline">오답노트 비우기</button>
         </div>
-        <div id="scope-grid" class="scope-grid"></div>
+        <p class="section-desc">
+          모의고사 중 틀린 문제들이 자동으로 누적됩니다.
+          출제자의 <strong>오답 선지 함정 패턴</strong>과 <strong>핵심 이론 키워드/공식</strong>을 분석하여 취약점을 완벽히 정복하세요.
+        </p>
+
+        <div id="vault-empty-state" class="empty-state">
+          <div class="empty-icon">🎉</div>
+          <h3>현재 등록된 오답이 없습니다.</h3>
+          <p>모의고사 스튜디오에서 문제를 풀고 틀린 문제가 생기면 자동으로 이곳에 정리됩니다.</p>
+        </div>
+
+        <div id="vault-list" class="vault-grid"></div>
       </section>
+    </main>
 
-      <div class="empty" id="board-empty">
-        ① 로그인 → ② 테스트 타입 선택 → ③ 강의노트 업로드 → 출제하기 순서로 진행하세요.
+    <!-- ================================================================= -->
+    <!-- Tab 4: Admin Console (관리자 로그인 시에만 노출) -->
+    <!-- ================================================================= -->
+    <main id="tab-admin" class="tab-content" style="display:none">
+      <section class="section-card">
+        <div class="section-title-row">
+          <h2>⚙️ 관리자 시스템 콘솔</h2>
+          <button id="btn-admin-logout" class="btn btn-sm btn-outline">🔓 관리자 로그아웃</button>
+        </div>
+        <p class="section-desc">
+          인프라 연동, Google Drive 파이프라인 동기화, MCP 에이전트 상태를 관리하는 비공개 콘솔입니다.
+        </p>
+
+        <div class="sync-grid">
+          <div class="sync-card">
+            <div class="sync-status-icon">☁️</div>
+            <h3>Google Drive 동기화 파이프라인</h3>
+            <p>로컬 문제은행 소스 번들을 Google Drive(<code>G:\내 드라이브\문제은행\</code>)로 일괄 전송합니다.</p>
+            <button id="btn-admin-trigger-gdrive" class="btn btn-primary btn-sm">Google Drive 동기화 즉시 실행</button>
+            <div id="admin-gdrive-status" class="admin-status-text">상태 대기 중...</div>
+          </div>
+
+          <div class="sync-card">
+            <div class="sync-status-icon">🔌</div>
+            <h3>NotebookLM MCP 연동 모니터</h3>
+            <p>Claude / Antigravity 환경에서 NotebookLM을 자동 호출하는 MCP 서버 연결 상태입니다.</p>
+            <div class="code-snippet">
+              <code>python -m notebooklm.notebooklm_cli status</code>
+            </div>
+            <div id="admin-mcp-status" class="admin-status-text">MCP 구성 완료 (Ready)</div>
+          </div>
+
+          <div class="sync-card">
+            <div class="sync-status-icon">📦</div>
+            <h3>문제은행 수집기 (CBT Crawler)</h3>
+            <p>전자문제집 CBT(comcbt) 기출문제 수집기 및 패키징 스크립트 상태입니다.</p>
+            <div class="code-snippet">
+              <code>python -m quiz_service.pipeline package</code>
+            </div>
+            <div class="admin-status-text">전기기사 22개 회차 (98개 파일) 수집 보관 중</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <p>자격증 통합 문제은행 & Google NotebookLM 보조 스튜디오 · 익명 친화적 수험 플랫폼 · 데이터 출처: 전자문제집 CBT 및 Q-Net / KISA</p>
+    </footer>
+  </div>
+
+  <!-- Admin Login Modal -->
+  <div id="admin-login-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>🔒 관리자 모드 로그인</h3>
+        <button id="btn-modal-close" class="modal-close">&times;</button>
       </div>
-      <div id="session-banner" class="session-banner" hidden></div>
-      <div id="questions"></div>
-    </article>
-  </main>
-
-  <!-- Claude 인증 모달 -->
-  <div id="auth-modal" class="modal" hidden>
-    <div class="modal-backdrop" data-close></div>
-    <div class="modal-card" role="dialog" aria-labelledby="auth-modal-title">
-      <h2 id="auth-modal-title">🔑 Claude 인증</h2>
-      <p class="modal-desc">
-        두 가지 방식 중 하나를 사용할 수 있습니다. 토큰은 <strong>서버 메모리</strong> 에만
-        보관되며 디스크/DB 에 저장되지 않습니다.
-      </p>
-      <ol class="modal-desc tiny">
-        <li><strong>① 자동 로그인</strong> — 로컬 PC 의 Claude Code CLI 자격 자동 채택.</li>
-        <li><strong>② 수동 입력</strong> — <code>sk-ant-api03-…</code> (API Key) 또는
-          <code>sk-ant-oat01-…</code> (Pro/Max OAuth, <code>claude setup-token</code>) 붙여넣기.</li>
-      </ol>
-
-      <div class="modal-actions" style="justify-content:flex-start; margin-top:8px;">
-        <button id="auth-auto" class="primary">🚀 자동 로그인 시도</button>
+      <div class="modal-body">
+        <p class="modal-desc">관리자 전용 기능(시스템 동기화, MCP 상태 관리)을 이용하려면 관리자 PIN을 입력하세요.</p>
+        <div class="input-group">
+          <label for="admin-pin-input">관리자 PIN 번호</label>
+          <input type="password" id="admin-pin-input" placeholder="관리자 PIN" autocomplete="off" />
+        </div>
+        <div id="admin-login-error" class="modal-error" style="display:none"></div>
       </div>
-
-      <label>토큰 직접 입력 (API Key 또는 OAuth Token)
-        <input type="password" id="api-key" placeholder="sk-ant-api03-… 또는 sk-ant-oat01-…" autocomplete="off" />
-      </label>
-
-      <div class="modal-actions">
-        <button id="auth-cancel" data-close>취소</button>
-        <button id="auth-submit" class="primary">등록</button>
-        <button id="auth-logout" class="danger" hidden>로그아웃(메모리 비움)</button>
+      <div class="modal-footer">
+        <button id="btn-modal-cancel" class="btn btn-outline">취소</button>
+        <button id="btn-modal-submit" class="btn btn-primary">로그인</button>
       </div>
-      <div id="auth-error" class="auth-error" hidden></div>
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <!-- Toast Notification -->
+  <div id="toast" class="toast">알림 메시지</div>
+
+  <script src="app.js?v=20261109_v2"></script>
 </body>
 </html>

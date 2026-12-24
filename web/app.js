@@ -1,1863 +1,1120 @@
-// === storage keys ===
-const LS_USER    = "quiz_user_id";
-const LS_TYPES   = "quiz_known_user_ids";
-const LS_STYLES  = "quiz_known_styles";
-const LS_OPTS    = "quiz_gen_options";   // 직전 출제 옵션 (n, mcq, short, selectedStyles, extra)
-const LS_TIMING  = "quiz_gen_timing";    // 직전 출제 소요시간 추정 학습 (지수이동평균)
+/**
+ * 자격증 문제은행 & 모의고사 스튜디오 (Google NotebookLM 보조 파트너) v2.0
+ * 
+ * - 문제은행 집중: 다종 자격증 기출/해설 보관 및 NotebookLM 최적화 소스 패키지 제공
+ * - 2-Way 하이브리드:
+ *   [방법 A] 자체 웹 인앱 실시간 모의고사 풀기 (CBT)
+ *   [방법 B] Google NotebookLM 맞춤형 프롬프트 생성 (건초더미 방지 앵커 주입)
+ * - 3단계 난이도 (학사 / 석사 / 박사) & 문항 형식 (단문형 / 국어 언어영역형 2~3단락 장문 지문)
+ * - 오답노트 & 핵심 키워드 연구소 (출제자 함정 분석 + 공식 Flashcard)
+ * - 익명 친화적 UI & 관리자 모드 분리
+ */
 
-// 기본 시간 가정 (모드별, 문항당 초). 실측이 누적되면 이걸로 갱신.
-const GEN_TIMING_DEFAULT = {
-  base_sec: 8,             // 그라운드 (네트워크/JSON 검증 등 고정 비용)
-  per_question_sec: {
-    "cli":    18,          // claude CLI 패스스루 (느림)
-    "api":    7,           // Anthropic API 직접
-    "기출":   28,          // 기출 스타일은 지문 생성 때문에 더 김 (보너스)
+// Embedded Data Catalog for Offline & Zero-Server Reliability
+const EXAMS_DATA = {
+  "전기기사": {
+    name: "전기기사",
+    icon: "⚡",
+    badge: "22개 회차 수집완료 (KEC 개정 반영)",
+    stats: { sessions: 22, files: 98, bundles: "4개" },
+    subjects: [
+      "전과목 종합",
+      "1과목 전기자기학",
+      "2과목 전력공학",
+      "3과목 전기기기",
+      "4과목 회로이론 및 제어공학",
+      "5과목 전기설비기술기준(KEC)"
+    ],
+    antiHaystackAnchor: "KEC 2021+ 개정 규정 엄격 적용 (구 1/2/3종/특3종 접지 배제, 최신 TN/TT/IT 계통 및 저압 AC 1000V 이하 기준)",
+    bundles: [
+      {
+        id: "bundle-1",
+        title: "⚡ KEC 최신기출 2021-2022 해설집 통합본",
+        filename: "01_전기기사_KEC적용_최신기출_2021-2022_해설집.pdf",
+        pages: "66 페이지 (5개 회차)",
+        desc: "2021년 한국전기설비규정(KEC) 전면 개정 이후의 최신 기출문제 및 상세 정답 해설집 통합본입니다. 최우선 학습 권장.",
+        badge: "⭐ KEC 최우선 학습",
+        url: "/data/문제은행/전기기사/notebooklm_packages/01_전기기사_KEC적용_최신기출_2021-2022_해설집.pdf"
+      },
+      {
+        id: "bundle-2",
+        title: "📚 전기기사 기출해설 2018-2020 통합본",
+        filename: "02_전기기사_기출문제_2018-2020_해설집.pdf",
+        pages: "101 페이지 (9개 회차)",
+        desc: "전기자기학, 전력공학, 전기기기, 회로이론의 빈출 핵심 공식과 계산 문제가 집중 수록된 3개년 통합 해설집입니다.",
+        badge: "기본기 다지기",
+        url: "/data/문제은행/전기기사/notebooklm_packages/02_전기기사_기출문제_2018-2020_해설집.pdf"
+      },
+      {
+        id: "bundle-3",
+        title: "📖 전기기사 기출해설 2015-2017 통합본",
+        filename: "03_전기기사_기출문제_2015-2017_해설집.pdf",
+        pages: "77 페이지 (8개 회차)",
+        desc: "과거 10개년 기출 빈출 유형 및 과락 방지용 필수 암기 이론이 포함된 심화 학습용 통합본입니다.",
+        badge: "고득점 완성",
+        url: "/data/문제은행/전기기사/notebooklm_packages/03_전기기사_기출문제_2015-2017_해설집.pdf"
+      },
+      {
+        id: "bundle-4",
+        title: "🎯 실전모의고사 선별본 (학생용 2021-2022)",
+        filename: "04_전기기사_실전모의고사_학생용_2021-2022.pdf",
+        pages: "43 페이지 (문제만 수록)",
+        desc: "정답과 해설이 가려진 학생용 시험지 묶음입니다. NotebookLM 모의고사 생성 및 자가 실전 테스트에 최적화되어 있습니다.",
+        badge: "실전 모의평가",
+        url: "/data/문제은행/전기기사/notebooklm_packages/04_전기기사_실전모의고사_학생용_2021-2022.pdf"
+      }
+    ],
+    sessions: [{"srl": "5854213", "date": "2022-04-24", "year": 2022, "month": 4, "day": 24, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2022년 04월 24일(2회)(해설집 포함)", "source_url": "https://www.comcbt.com/xe/kt/5854213", "folder": "2022년_04월_24일_2회", "is_kec_compliant": true, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20220424_교사용.hwp", "size_bytes": 360448, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238510&sid=5ed99c09ddc7e051744e081701bb6935&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20220424_교사용.pdf", "size_bytes": 392933, "pages": 9, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238513&sid=cca036eca73397d66a983982958119d9&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20220424_학생용.hwp", "size_bytes": 357376, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238515&sid=4d35cf76af0c76e538c321b2ec7c306a&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20220424_학생용.pdf", "size_bytes": 389642, "pages": 9, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238517&sid=7feaad0bb5c3df14f8ba0e30279c557f&module_srl=2319633"}, {"role": "해설집", "ext": "hwp", "filename": "전기기사_20220424_해설집.hwp", "size_bytes": 370176, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9369297&sid=483bb8a9b9b39f35990465b3535c9c95&module_srl=2319633"}, {"role": "해설집", "ext": "pdf", "filename": "전기기사_20220424_해설집.pdf", "size_bytes": 515450, "pages": 21, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9369300&sid=496f24d1f0ef41b3e4c09289034551b3&module_srl=2319633"}]}, {"srl": "5737796", "date": "2022-03-05", "year": 2022, "month": 3, "day": 5, "round": "1회", "title": "전기기사 필기 기출문제 및 CBT 2022년 03월 05일(1회)", "source_url": "https://www.comcbt.com/xe/kt/5737796", "folder": "2022년_03월_05일_1회", "is_kec_compliant": true, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20220305_교사용.hwp", "size_bytes": 333824, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238475&sid=0f2fa948be933723ecfea275cf2e209d&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20220305_교사용.pdf", "size_bytes": 409373, "pages": 9, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238477&sid=7d7937579ae7d4f8070c797273926652&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20220305_학생용.hwp", "size_bytes": 330240, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238479&sid=a1a6f37a32cc6891773c9ac9d197cb9b&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20220305_학생용.pdf", "size_bytes": 406385, "pages": 9, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238481&sid=4132344b1a5704ab4104cb7166ba3a55&module_srl=2319633"}]}, {"srl": "5314452", "date": "2021-08-14", "year": 2021, "month": 8, "day": 14, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2021년 08월 14일(3회)(해설집 포함)", "source_url": "https://www.comcbt.com/xe/kt/5314452", "folder": "2021년_08월_14일_3회", "is_kec_compliant": true, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20210814_교사용.hwp", "size_bytes": 364032, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238421&sid=526070445780d371ee1cb5ba62304bdd&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20210814_교사용.pdf", "size_bytes": 286338, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238422&sid=3340d1d37180eda9ba37c128ba1526ec&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20210814_학생용.hwp", "size_bytes": 360960, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238424&sid=2d56a9daa1599b96be3355d027fd6671&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20210814_학생용.pdf", "size_bytes": 280436, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238426&sid=c1362bdca9115f47f1e47cbd4306fc89&module_srl=2319633"}, {"role": "해설집", "ext": "hwp", "filename": "전기기사_20210814_해설집.hwp", "size_bytes": 373248, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9369160&sid=99b7d4b3778f5f0fcc7d0e66fb8507fc&module_srl=2319633"}, {"role": "해설집", "ext": "pdf", "filename": "전기기사_20210814_해설집.pdf", "size_bytes": 392407, "pages": 19, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9369161&sid=7d72acd5827c678eddf2931366fcdff5&module_srl=2319633"}]}, {"srl": "5093268", "date": "2021-05-15", "year": 2021, "month": 5, "day": 15, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2021년 05월 15일(2회)", "source_url": "https://www.comcbt.com/xe/kt/5093268", "folder": "2021년_05월_15일_2회", "is_kec_compliant": true, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20210515_교사용.hwp", "size_bytes": 221696, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238361&sid=be2bf89d9e53c39f9a6cfc37761b619d&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20210515_교사용.pdf", "size_bytes": 273256, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238362&sid=20b1d5756cb3bfd190aa106d68694c40&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20210515_학생용.hwp", "size_bytes": 217600, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238364&sid=bfd05ff1172fb682b5ef0c36403716fd&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20210515_학생용.pdf", "size_bytes": 270197, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238366&sid=f9b443bd90b8747dc01bc5a76be272a7&module_srl=2319633"}]}, {"srl": "4964907", "date": "2021-03-07", "year": 2021, "month": 3, "day": 7, "round": "1회", "title": "전기기사 필기 기출문제 및 CBT 2021년 03월 07일(1회)", "source_url": "https://www.comcbt.com/xe/kt/4964907", "folder": "2021년_03월_07일_1회", "is_kec_compliant": true, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20210307_교사용.hwp", "size_bytes": 299520, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238324&sid=3bc21afe96b5209084dac3b64d3169a2&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20210307_교사용.pdf", "size_bytes": 386993, "pages": 9, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238326&sid=36af9eff631199d3b614013afe57eb63&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20210307_학생용.hwp", "size_bytes": 296960, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238328&sid=0b52580a4e745a2ab752c15e618cb90d&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20210307_학생용.pdf", "size_bytes": 383837, "pages": 9, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238332&sid=95e8e77442e34da2d26bc9d9ade9742d&module_srl=2319633"}]}, {"srl": "4566942", "date": "2020-09-26", "year": 2020, "month": 9, "day": 26, "round": "4회", "title": "전기기사 필기 기출문제 및 CBT 2020년 09월 26일(4회)", "source_url": "https://www.comcbt.com/xe/kt/4566942", "folder": "2020년_09월_26일_4회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20200926_교사용.hwp", "size_bytes": 209408, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238295&sid=d7b14a3dc2e8d0b88aa4030c326b724c&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20200926_교사용.pdf", "size_bytes": 292175, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238297&sid=dbb38d26a9905e5c841cfadd6688dd6a&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20200926_학생용.hwp", "size_bytes": 204800, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238299&sid=1538f6ab3b89019a10c60b9f43329341&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20200926_학생용.pdf", "size_bytes": 288941, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238301&sid=7c1a29611635eb496e696b7ab661e7ab&module_srl=2319633"}]}, {"srl": "4493055", "date": "2020-08-22", "year": 2020, "month": 8, "day": 22, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2020년 08월 22일(3회)", "source_url": "https://www.comcbt.com/xe/kt/4493055", "folder": "2020년_08월_22일_3회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20200822_교사용.hwp", "size_bytes": 226816, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238259&sid=c8e8bd6ff624b5df5714b200d2b3a434&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20200822_교사용.pdf", "size_bytes": 323694, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238262&sid=a52402acc8e5717390190736a530d2f9&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20200822_학생용.hwp", "size_bytes": 222720, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238266&sid=bd64e21c247dd80b9df8e9f75f8cd8de&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20200822_학생용.pdf", "size_bytes": 320271, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238268&sid=8834156c4ef62a3c228dedeac2e97a56&module_srl=2319633"}]}, {"srl": "4400945", "date": "2020-06-06", "year": 2020, "month": 6, "day": 6, "round": "1, 2회 통합", "title": "전기기사 필기 기출문제 및 CBT 2020년 06월 06일(1, 2회 통합)(해설집 포함)", "source_url": "https://www.comcbt.com/xe/kt/4400945", "folder": "2020년_06월_06일_1_2회통합", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20200606_교사용.hwp", "size_bytes": 252928, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238229&sid=86fbf6e268b5bdd64c6efb447b4b8573&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20200606_교사용.pdf", "size_bytes": 316782, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238231&sid=0d2f345b7d3fc5a4982ec1b4a0b412eb&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20200606_학생용.hwp", "size_bytes": 248832, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238233&sid=ae4cf0a0a31a4d5fd1ba24ec89d97108&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20200606_학생용.pdf", "size_bytes": 310591, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238235&sid=27a31adfa30726880f9057ff95b210d9&module_srl=2319633"}, {"role": "해설집", "ext": "hwp", "filename": "전기기사_20200606_해설집.hwp", "size_bytes": 239104, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368928&sid=113027c8f1e88763843edc1e20a862c1&module_srl=2319633"}, {"role": "해설집", "ext": "pdf", "filename": "전기기사_20200606_해설집.pdf", "size_bytes": 424567, "pages": 19, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368939&sid=425735d12547da913f60363c24204788&module_srl=2319633"}]}, {"srl": "4080549", "date": "2019-08-04", "year": 2019, "month": 8, "day": 4, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2019년 08월 04일(3회)", "source_url": "https://www.comcbt.com/xe/kt/4080549", "folder": "2019년_08월_04일_3회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20190804_교사용.hwp", "size_bytes": 207872, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238198&sid=82cacfffaf72c14fc3280d53be897ee1&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20190804_교사용.pdf", "size_bytes": 273817, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238202&sid=ff0502fe3b10fe9b8bfc695e0ad7f36f&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20190804_학생용.hwp", "size_bytes": 203264, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238204&sid=4fb9e2c3bcf5d14d282c1c3db525c5f9&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20190804_학생용.pdf", "size_bytes": 270601, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238206&sid=ccf8030824c0b837b35375a7a30ca9d5&module_srl=2319633"}]}, {"srl": "3595477", "date": "2019-04-27", "year": 2019, "month": 4, "day": 27, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2019년 04월 27일(2회)(해설집 포함)", "source_url": "https://www.comcbt.com/xe/kt/3595477", "folder": "2019년_04월_27일_2회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20190427_교사용.hwp", "size_bytes": 228352, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238172&sid=91a1bc4830e8396caea7d1aa56a44b76&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20190427_교사용.pdf", "size_bytes": 333207, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238174&sid=2038ebe130f8b903bcad96bfdf70968a&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20190427_학생용.hwp", "size_bytes": 223744, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238176&sid=3cb11cf58598d5ffdf5209a875773ba0&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20190427_학생용.pdf", "size_bytes": 327060, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238178&sid=ee479b0108db876e8ccc46b71d52ed68&module_srl=2319633"}, {"role": "해설집", "ext": "hwp", "filename": "전기기사_20190427_해설집.hwp", "size_bytes": 254464, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368634&sid=dbc16b2e1d56bda0499b210404c9ef38&module_srl=2319633"}, {"role": "해설집", "ext": "pdf", "filename": "전기기사_20190427_해설집.pdf", "size_bytes": 428506, "pages": 18, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368635&sid=56494e13cbaebb5369b06aef75e41d7c&module_srl=2319633"}]}, {"srl": "3538551", "date": "2019-03-03", "year": 2019, "month": 3, "day": 3, "round": "1회", "title": "전기기사 필기 기출문제 및 CBT 2019년 03월 03일(1회)", "source_url": "https://www.comcbt.com/xe/kt/3538551", "folder": "2019년_03월_03일_1회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20190303_교사용.hwp", "size_bytes": 193536, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238101&sid=4b781ca763be31cdbd24bccdeeb0c325&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20190303_교사용.pdf", "size_bytes": 231392, "pages": 7, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238104&sid=9610578c493579adee27c76e763b7715&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20190303_학생용.hwp", "size_bytes": 189440, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238114&sid=780f878961363ad2e5f0f0e0f71ff306&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20190303_학생용.pdf", "size_bytes": 228337, "pages": 7, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238115&sid=0f4816582f3b2bdc173d21133d3818cf&module_srl=2319633"}]}, {"srl": "3104967", "date": "2018-08-19", "year": 2018, "month": 8, "day": 19, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2018년 08월 19일(3회)(해설집 포함)", "source_url": "https://www.comcbt.com/xe/kt/3104967", "folder": "2018년_08월_19일_3회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20180819_교사용.hwp", "size_bytes": 182784, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238069&sid=bf94033fbbbcaed7010b8ba60fd2e279&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20180819_교사용.pdf", "size_bytes": 250146, "pages": 7, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238070&sid=35f4bf4584d2b2fda16ca6703f09745e&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20180819_학생용.hwp", "size_bytes": 178688, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238071&sid=9fd83d192657b50a94ff6ec6b86469e3&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20180819_학생용.pdf", "size_bytes": 246924, "pages": 7, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238081&sid=a80e02c1639090469caa1872b369f7f8&module_srl=2319633"}, {"role": "해설집", "ext": "hwp", "filename": "전기기사_20180819_해설집.hwp", "size_bytes": 209920, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368344&sid=ff9422a566bab41bdd886ab78555c060&module_srl=2319633"}, {"role": "해설집", "ext": "pdf", "filename": "전기기사_20180819_해설집.pdf", "size_bytes": 351446, "pages": 17, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368345&sid=a9f3726fd21d66718937b1c0e5043ab8&module_srl=2319633"}]}, {"srl": "2927123", "date": "2018-04-28", "year": 2018, "month": 4, "day": 28, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2018년 04월 28일(2회)", "source_url": "https://www.comcbt.com/xe/kt/2927123", "folder": "2018년_04월_28일_2회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20180428_교사용.hwp", "size_bytes": 296960, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238033&sid=1a5a9451f2f93645fdcbed4d5c0ae894&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20180428_교사용.pdf", "size_bytes": 270825, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238036&sid=ce722ec69f42af526e3340571e4f96d5&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20180428_학생용.hwp", "size_bytes": 293376, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238038&sid=51d0952a76beb7753d08fbc3a8fa2da5&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20180428_학생용.pdf", "size_bytes": 267844, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238047&sid=70ee209f378cf4b0643ef77e713f0e34&module_srl=2319633"}]}, {"srl": "2844534", "date": "2018-03-04", "year": 2018, "month": 3, "day": 4, "round": "1회", "title": "전기기사 필기 기출문제 및 CBT 2018년 03월 04일(1회)", "source_url": "https://www.comcbt.com/xe/kt/2844534", "folder": "2018년_03월_04일_1회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20180304_교사용.hwp", "size_bytes": 228352, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237999&sid=b8a1ad7c49ad16047df8bba82476f146&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20180304_교사용.pdf", "size_bytes": 305258, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238000&sid=f15800dc69190def0a6122652b604412&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20180304_학생용.hwp", "size_bytes": 224768, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238003&sid=15a6ff9eeceb0266744b2b3832e2359e&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20180304_학생용.pdf", "size_bytes": 299335, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9238004&sid=4a1fed523ef5f0f0111c1ba3df827628&module_srl=2319633"}]}, {"srl": "2742526", "date": "2017-08-26", "year": 2017, "month": 8, "day": 26, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2017년 08월 26일(3회)", "source_url": "https://www.comcbt.com/xe/kt/2742526", "folder": "2017년_08월_26일_3회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20170826_교사용.hwp", "size_bytes": 232960, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237979&sid=1f4a429f2abe608ab9a6362adb1dcf62&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20170826_교사용.pdf", "size_bytes": 321760, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237980&sid=9550afd2a916b36120ae7adf3e1a0215&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20170826_학생용.hwp", "size_bytes": 230400, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237981&sid=ed17011531daa5ebacc4668a4e5a86a7&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20170826_학생용.pdf", "size_bytes": 318689, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237982&sid=ce74940c3123f7b32a415f45c71f0b80&module_srl=2319633"}]}, {"srl": "2640652", "date": "2017-05-07", "year": 2017, "month": 5, "day": 7, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2017년 05월 07일(2회)", "source_url": "https://www.comcbt.com/xe/kt/2640652", "folder": "2017년_05월_07일_2회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20170507_교사용.hwp", "size_bytes": 244736, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237951&sid=7c22f79949d4b386237e5932d57481dc&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20170507_교사용.pdf", "size_bytes": 312810, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237955&sid=223bb4dcde9ea3d72a0edc62ebe7c115&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20170507_학생용.hwp", "size_bytes": 241664, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237957&sid=72e5ca38d06de3306d36e267ae53671e&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20170507_학생용.pdf", "size_bytes": 309802, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237959&sid=6a13381d67fe86d22cbfd751e9c176a9&module_srl=2319633"}]}, {"srl": "2640620", "date": "2017-03-05", "year": 2017, "month": 3, "day": 5, "round": "1회", "title": "전기기사 필기 기출문제 및 CBT 2017년 03월 05일(1회)(해설집 포함)", "source_url": "https://www.comcbt.com/xe/kt/2640620", "folder": "2017년_03월_05일_1회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20170305_교사용.hwp", "size_bytes": 246784, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237922&sid=9671b163a3b5fc18ca391e7e2a83caf5&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20170305_교사용.pdf", "size_bytes": 305862, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237924&sid=5b0bfe5bf2f661a49d7db5bfeedf9be3&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20170305_학생용.hwp", "size_bytes": 243200, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237928&sid=99804a71847c582fe1e6cc094a4df58e&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20170305_학생용.pdf", "size_bytes": 303254, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237930&sid=81528c73da2b5f79cd77d3a17a21e593&module_srl=2319633"}, {"role": "해설집", "ext": "hwp", "filename": "전기기사_20170305_해설집.hwp", "size_bytes": 251392, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9367986&sid=661f2abceeb3f1b1a560b797f7ccb712&module_srl=2319633"}, {"role": "해설집", "ext": "pdf", "filename": "전기기사_20170305_해설집.pdf", "size_bytes": 436684, "pages": 21, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9368000&sid=b7601ef6a9d81caff286dbfaa1314ca4&module_srl=2319633"}]}, {"srl": "2640608", "date": "2016-08-21", "year": 2016, "month": 8, "day": 21, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2016년 08월 21일(3회)", "source_url": "https://www.comcbt.com/xe/kt/2640608", "folder": "2016년_08월_21일_3회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20160821_교사용.hwp", "size_bytes": 233472, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237888&sid=5990f6f24d04aeb505254eb2ea002a4c&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20160821_교사용.pdf", "size_bytes": 283670, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237889&sid=7709e9324fff19be25b28bd86e96d515&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20160821_학생용.hwp", "size_bytes": 229376, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237890&sid=f1e7f9d191e539ee804229c05b238d8a&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20160821_학생용.pdf", "size_bytes": 277673, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237899&sid=bbed9d5af3ae3b6adeeb68cf0f7fd627&module_srl=2319633"}]}, {"srl": "2640577", "date": "2016-05-08", "year": 2016, "month": 5, "day": 8, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2016년 05월 08일(2회)", "source_url": "https://www.comcbt.com/xe/kt/2640577", "folder": "2016년_05월_08일_2회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20160508_교사용.hwp", "size_bytes": 238080, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237859&sid=379865e531a6870e45da024ed18c729e&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20160508_교사용.pdf", "size_bytes": 293670, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237860&sid=0dce96b1dfaacd5dd33322631c78873f&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20160508_학생용.hwp", "size_bytes": 234496, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237863&sid=e319f32a6ba532a21217f9cd96cefe48&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20160508_학생용.pdf", "size_bytes": 290601, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237872&sid=7de67ad97fa68aedae3b40f0b6da1437&module_srl=2319633"}]}, {"srl": "2320837", "date": "2016-03-06", "year": 2016, "month": 3, "day": 6, "round": "1회", "title": "전기기사 필기 기출문제 및 CBT 2016년 03월 06일(1회)", "source_url": "https://www.comcbt.com/xe/kt/2320837", "folder": "2016년_03월_06일_1회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20160306_교사용.hwp", "size_bytes": 218624, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237830&sid=fb0be800535c76bbce05e9dbfa3128eb&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20160306_교사용.pdf", "size_bytes": 301791, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237831&sid=41cd8f2f8ee2801fd5590193e474cdac&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20160306_학생용.hwp", "size_bytes": 214528, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237840&sid=7c87887d2fd6490a7416091af953a220&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20160306_학생용.pdf", "size_bytes": 298917, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237841&sid=bba825917c27330d66a1b5063068407a&module_srl=2319633"}]}, {"srl": "2320820", "date": "2015-08-16", "year": 2015, "month": 8, "day": 16, "round": "3회", "title": "전기기사 필기 기출문제 및 CBT 2015년 08월 16일(3회)", "source_url": "https://www.comcbt.com/xe/kt/2320820", "folder": "2015년_08월_16일_3회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20150816_교사용.hwp", "size_bytes": 359936, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237802&sid=6bd3dbf3db70eaaf343f2e29072559bc&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20150816_교사용.pdf", "size_bytes": 310855, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237803&sid=5dba97de83923017e1df2a2997f21305&module_srl=2319633"}, {"role": "학생용", "ext": "hwp", "filename": "전기기사_20150816_학생용.hwp", "size_bytes": 356864, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237812&sid=e90c5a88f2b67608cb3481207f80c220&module_srl=2319633"}, {"role": "학생용", "ext": "pdf", "filename": "전기기사_20150816_학생용.pdf", "size_bytes": 304753, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237813&sid=fab0aa998b80daab2751940aa2143581&module_srl=2319633"}]}, {"srl": "2320810", "date": "2015-05-31", "year": 2015, "month": 5, "day": 31, "round": "2회", "title": "전기기사 필기 기출문제 및 CBT 2015년 05월 31일(2회)", "source_url": "https://www.comcbt.com/xe/kt/2320810", "folder": "2015년_05월_31일_2회", "is_kec_compliant": false, "files": [{"role": "교사용", "ext": "hwp", "filename": "전기기사_20150531_교사용.hwp", "size_bytes": 327168, "pages": null, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237771&sid=962659ea2542939de081213781d5c2f4&module_srl=2319633"}, {"role": "교사용", "ext": "pdf", "filename": "전기기사_20150531_교사용.pdf", "size_bytes": 344086, "pages": 8, "source_url": "https://www.comcbt.com/xe/?module=file&act=procFileDownload&file_srl=9237772&sid=71da4b6d299d31c37cab3a886612c5fa&module_srl=2319633"}]}]
   },
+
+  "정보처리기사": {
+    name: "정보처리기사",
+    icon: "💻",
+    badge: "NCS 기반 개정 출제기준",
+    stats: { sessions: 15, files: 45, bundles: "2개" },
+    subjects: [
+      "전과목 종합",
+      "1과목 소프트웨어 설계",
+      "2과목 소프트웨어 개발",
+      "3과목 데이터베이스 구축",
+      "4과목 프로그래밍 언어 활용",
+      "5과목 정보시스템 구축 관리"
+    ],
+    antiHaystackAnchor: "NCS 개정 출제기준 엄격 적용 (GoF 디자인 패턴, 트랜잭션 격리수준, C/Java/Python 문법 및 메모리 모델 앵커링)",
+    bundles: [
+      {
+        id: "ip-bundle-1",
+        title: "💻 정보처리기사 개정기출 핵심 해설집",
+        filename: "정보처리기사_NCS_기출해설_통합본.pdf",
+        pages: "85 페이지",
+        desc: "NCS 개정 이후 최신 기출문제 및 프로그래밍(C/Java/Python), SQL, 소프트웨어 설계 해설집입니다.",
+        badge: "NCS 최신개정",
+        url: "/data/문제은행/정보처리기사/notebooklm_packages/index.json"
+      }
+    ],
+    sessions: [
+      {
+        session_name: "2024년 03월 03일 1회",
+        date: "2024-03-03",
+        notes: "NCS 5과목 체계",
+        teacher_pdf: "/data/문제은행/정보처리기사/sample_teacher.pdf",
+        student_pdf: "/data/문제은행/정보처리기사/sample_student.pdf",
+        cbt_url: "https://www.comcbt.com"
+      },
+      {
+        session_name: "2023년 09월 02일 3회",
+        date: "2023-09-02",
+        notes: "SQL 및 코딩 문항 강화",
+        teacher_pdf: "/data/문제은행/정보처리기사/sample_teacher.pdf",
+        student_pdf: "/data/문제은행/정보처리기사/sample_student.pdf",
+        cbt_url: "https://www.comcbt.com"
+      }
+    ]
+  },
+
+  "정보보안기사": {
+    name: "정보보안기사",
+    icon: "🛡️",
+    badge: "KISA 보안기준 최신",
+    stats: { sessions: 12, files: 36, bundles: "2개" },
+    subjects: [
+      "전과목 종합",
+      "1과목 시스템 보안",
+      "2과목 네트워크 보안",
+      "3과목 애플리케이션 보안",
+      "4과목 정보보안 일반",
+      "5과목 정보보안 관리 및 법률"
+    ],
+    antiHaystackAnchor: "KISA 보안 가이드라인 및 최신 개인정보보호법·정보통신망법 개정 규정 앵커링 (TLS 1.3, 제로트러스트, OWASP Top 10)",
+    bundles: [
+      {
+        id: "sec-bundle-1",
+        title: "🛡️ 정보보안기사 필기 통합 해설집",
+        filename: "정보보안기사_필기_기출해설_통합본.pdf",
+        pages: "92 페이지",
+        desc: "시스템, 네트워크, 웹 애플리케이션 보안 및 암호학, 정보보안 법률 핵심 기출 해설입니다.",
+        badge: "보안 법률 최신",
+        url: "/data/문제은행/정보보안기사/notebooklm_packages/index.json"
+      }
+    ],
+    sessions: [
+      {
+        session_name: "2024년 03월 23일 1회",
+        date: "2024-03-23",
+        notes: "클라우드 보안 및 개정 법률 반영",
+        teacher_pdf: "/data/문제은행/정보보안기사/sample_teacher.pdf",
+        student_pdf: "/data/문제은행/정보보안기사/sample_student.pdf",
+        cbt_url: "https://www.comcbt.com"
+      }
+    ]
+  },
+
+  "ISMS-P": {
+    name: "ISMS-P 인증심사원",
+    icon: "🔒",
+    badge: "KISA 102개 인증기준",
+    stats: { sessions: 8, files: 24, bundles: "1개" },
+    subjects: [
+      "전영역 종합",
+      "1영역 관리체계 수립 및 운영(16개)",
+      "2영역 보호대책 요구사항(64개)",
+      "3영역 개인정보 처리단계별 요구사항(22개)"
+    ],
+    antiHaystackAnchor: "KISA ISMS-P 102개 세부 인증기준 및 2023 전면개정 개인정보보호법(동의제도 개편, 유출신고 72시간 등) 앵커링",
+    bundles: [
+      {
+        id: "isms-bundle-1",
+        title: "🔒 ISMS-P 인증기준 및 결함사례 심화 바이블",
+        filename: "ISMS-P_102개인증기준_결함사례_통합본.pdf",
+        pages: "120 페이지",
+        desc: "관리체계 16개, 보호대책 64개, 개인정보 22개 기준과 실제 심사 결함 판정 사례 연구집입니다.",
+        badge: "결함 사례 집중",
+        url: "/data/문제은행/ISMS-P/notebooklm_packages/index.json"
+      }
+    ],
+    sessions: [
+      {
+        session_name: "2023년 ISMS-P 실전 기출 재현",
+        date: "2023-07-15",
+        notes: "복합 결함사례 판정 문항",
+        teacher_pdf: "/data/문제은행/ISMS-P/sample_teacher.pdf",
+        student_pdf: "/data/문제은행/ISMS-P/sample_student.pdf",
+        cbt_url: "https://www.kisa.or.kr"
+      }
+    ]
+  }
 };
 
-// 난이도별 시간 가산 (1500자/2200자 지문 생성 + 재시도 가능성 고려)
-const DIFFICULTY_MULTIPLIER = {
-  "하":   0.9,
-  "중":   1.0,
-  "상":   2.2,
-  "최상": 3.0,
-};
+// Global State
+let currentExamKey = "전기기사";
+let currentSubject = "전과목 종합";
+let currentDifficulty = "bachelor"; // bachelor, master, doctor
+let currentType = "standard"; // standard, passage
+let antiHaystack = true;
+let questionCount = 5;
+let currentYearFilter = "ALL";
+let adminToken = sessionStorage.getItem("admin_token") || null;
 
-function loadTiming() {
-  try {
-    const t = JSON.parse(localStorage.getItem(LS_TIMING) || "null");
-    if (t && typeof t === "object") return Object.assign({}, GEN_TIMING_DEFAULT, t);
-  } catch (_) {}
-  return { ...GEN_TIMING_DEFAULT };
-}
-function saveTimingSample(mode, n, isPastexam, elapsedSec) {
-  // 이동평균: new = 0.6*old + 0.4*sample
-  const t = loadTiming();
-  const perQ = Math.max(1, (elapsedSec - t.base_sec) / Math.max(1, n));
-  const key = isPastexam ? "기출" : mode;
-  const old = t.per_question_sec[key] ?? GEN_TIMING_DEFAULT.per_question_sec[key] ?? 10;
-  t.per_question_sec[key] = Math.round((old * 0.6 + perQ * 0.4) * 10) / 10;
-  localStorage.setItem(LS_TIMING, JSON.stringify(t));
-}
-function estimateGenSec(n, isPastexam, difficulty) {
-  const t = loadTiming();
-  const cliMode = state.healthMeta?.loopback_debug && state.healthMeta?.claude_cli_present && !state.authConfigured;
-  const mode = cliMode ? "cli" : "api";
-  const perQ = isPastexam
-    ? (t.per_question_sec["기출"] ?? GEN_TIMING_DEFAULT.per_question_sec["기출"])
-    : (t.per_question_sec[mode] ?? GEN_TIMING_DEFAULT.per_question_sec[mode]);
-  const mult = DIFFICULTY_MULTIPLIER[difficulty] ?? 1.0;
-  return { sec: Math.round((t.base_sec + perQ * n) * mult), mode, isPastexam, difficulty };
+// Wrong Answers Vault (localStorage persistence)
+let wrongVault = [];
+try {
+  wrongVault = JSON.parse(localStorage.getItem("quiz_wrong_vault") || "[]");
+} catch (e) {
+  wrongVault = [];
 }
 
-// === 카운트다운 — 클릭한 버튼 자체에 인라인 표시 ===
-let _genTimer = null;
-function startGenProgress(buttonEl, baseLabel, etaSec) {
-  if (!buttonEl) return null;
-  buttonEl.classList.add("is-counting");
-  buttonEl.classList.remove("overrun");
-  buttonEl.style.setProperty("--gen-pct", "0%");
-  buttonEl._origLabel = buttonEl.textContent;
-  const render = (remain, overrunSec) => {
-    if (overrunSec > 0) {
-      buttonEl.classList.add("overrun");
-      buttonEl.innerHTML =
-        `<span class="label-inline"><span class="mini-spinner"></span> ${escapeHTML(baseLabel)} · 예상 +${overrunSec}초 초과</span>`;
-    } else {
-      buttonEl.innerHTML =
-        `<span class="label-inline"><span class="mini-spinner"></span> ${escapeHTML(baseLabel)} · ${remain}초 남음</span>`;
-    }
-  };
-  render(etaSec, 0);
-
-  const t0 = Date.now();
-  if (_genTimer) clearInterval(_genTimer);
-  _genTimer = setInterval(() => {
-    const elapsed = (Date.now() - t0) / 1000;
-    const remain  = etaSec - elapsed;
-    const pct = Math.max(0, Math.min(100, (elapsed / etaSec) * 100));
-    buttonEl.style.setProperty("--gen-pct", pct + "%");
-    if (remain > 0) render(Math.ceil(remain), 0);
-    else {
-      buttonEl.style.setProperty("--gen-pct", "100%");
-      render(0, Math.ceil(-remain));
-    }
-  }, 300);
-  return { t0, buttonEl };
-}
-function stopGenProgress(handle, mode, n, isPastexam, success) {
-  if (_genTimer) { clearInterval(_genTimer); _genTimer = null; }
-  if (handle && handle.buttonEl) {
-    const b = handle.buttonEl;
-    b.classList.remove("is-counting", "overrun");
-    b.style.removeProperty("--gen-pct");
-    if (b._origLabel != null) {
-      b.textContent = b._origLabel;
-      b._origLabel = null;
-    }
-  }
-  if (success && handle && handle.t0) {
-    const elapsed = (Date.now() - handle.t0) / 1000;
-    saveTimingSample(mode, n, isPastexam, elapsed);
-  }
-}
-
-function loadGenOptions() {
-  try {
-    const o = JSON.parse(localStorage.getItem(LS_OPTS) || "null");
-    if (!o || typeof o !== "object") return null;
-    return o;
-  } catch (_) { return null; }
-}
-function saveGenOptions() {
-  const opts = {
-    n:     parseInt(document.getElementById("n")?.value, 10) || 5,
-    mcq:   parseInt(document.getElementById("mcq")?.value, 10) || 0,
-    short: parseInt(document.getElementById("short")?.value, 10) || 0,
-    difficulty: document.getElementById("difficulty")?.value || "중",
-    styles: Array.from(state.selectedStyles),
-    extra: document.getElementById("extra")?.value || "",
-  };
-  localStorage.setItem(LS_OPTS, JSON.stringify(opts));
-}
-
-// 기본 스타일 프리셋 — 사용자 정의 추가시 누적되어 다음에도 노출
-const DEFAULT_STYLES = [
-  { value: "기출",       label: "기출" },
-  { value: "암기",       label: "암기" },
-  { value: "계산",       label: "계산" },
-  { value: "사례형",     label: "사례형" },
-  { value: "약술형",     label: "약술형" },
-  { value: "빈칸채우기", label: "빈칸채우기" },
-  { value: "비교형",     label: "비교형" },
-];
-
-function loadKnownUsers() {
-  try {
-    const arr = JSON.parse(localStorage.getItem(LS_TYPES) || "[]");
-    return Array.isArray(arr) ? arr.filter((x) => typeof x === "string") : [];
-  } catch (_) { return []; }
-}
-function rememberUser(uid) {
-  if (!uid) return;
-  const list = loadKnownUsers().filter((x) => x !== uid);
-  list.unshift(uid);
-  localStorage.setItem(LS_TYPES, JSON.stringify(list.slice(0, 50)));
-}
-
-function loadKnownStyles() {
-  try {
-    const arr = JSON.parse(localStorage.getItem(LS_STYLES) || "[]");
-    return Array.isArray(arr) ? arr.filter((x) => typeof x === "string") : [];
-  } catch (_) { return []; }
-}
-function rememberStyle(s) {
-  if (!s) return;
-  const list = loadKnownStyles().filter((x) => x !== s);
-  list.unshift(s);
-  localStorage.setItem(LS_STYLES, JSON.stringify(list.slice(0, 30)));
-}
-
-// === state ===
-const state = {
-  userId: localStorage.getItem(LS_USER) || "",
-  loggedIn: false,
-  testType: null,           // 선택된 테스트 타입
-  documentId: null,         // 출제 대상 문서
-  sessionId: null,
+// In-App Quiz Runtime State
+let activeQuizState = {
   questions: [],
-  answered: new Set(),
-  authConfigured: false,
-  knownUsers: loadKnownUsers(),
-  knownTestTypes: [],       // 서버에서 받아온 현재 사용자의 test type 목록
-  tree: [],
-  treeOpen: { tt: new Set(), doc: new Set() },
-  selectedStyles: new Set(["기출"]),    // 다중 선택된 스타일
-  customStyles: loadKnownStyles(),       // 사용자 정의 스타일 (LocalStorage 누적)
-  selectedDocIds: new Set(),             // 출제 범위에 포함된 문서 id (체크된 것)
-  // === redesigned UI state ===
-  historyGroupOpen: new Set(),           // 펼쳐진 test_type 그룹
-  historyFilter: "",                     // 검색 필터
-  wrongSort: "recent",                   // "recent" | "mastery"
-  wrongCache: { items: [], topics: [] },
-  scopeCache: null,                      // 마지막 scope-dashboard 응답 (커버리지 위젯용)
+  currentIndex: 0,
+  score: 0,
+  answered: false
 };
 
-// 직전 출제 옵션 복원 (페이지 로드 / 테스트 타입 전환 무관 — 항상 유지)
-(() => {
-  const o = loadGenOptions();
-  if (!o) return;
-  if (Array.isArray(o.styles) && o.styles.length) state.selectedStyles = new Set(o.styles);
-})();
+// DOM References
+const examSelect = document.getElementById("exam-select");
+const examIcon = document.getElementById("exam-icon");
+const appTitle = document.getElementById("app-title");
+const bundleGrid = document.getElementById("bundle-grid");
+const examTableBody = document.getElementById("exam-table-body");
+const yearFilters = document.getElementById("year-filters");
+const subjectChips = document.getElementById("subject-chips");
+const difficultyChips = document.getElementById("difficulty-chips");
+const typeChips = document.getElementById("type-chips");
+const chkAntiHaystack = document.getElementById("chk-anti-haystack");
+const promptCountSelect = document.getElementById("prompt-count");
+const promptTextarea = document.getElementById("prompt-textarea");
+const btnCopyPrompt = document.getElementById("btn-copy-prompt");
+const btnStartInAppQuiz = document.getElementById("btn-start-inapp-quiz");
+const inappQuizSection = document.getElementById("inapp-quiz-section");
+const bankSearch = document.getElementById("bank-search");
+const statSessions = document.getElementById("stat-sessions");
+const statFiles = document.getElementById("stat-files");
+const statExamName = document.getElementById("stat-exam-name");
+const statWrongs = document.getElementById("stat-wrongs");
+const toast = document.getElementById("toast");
 
-const $ = (sel) => document.querySelector(sel);
-const $$ = (sel) => document.querySelectorAll(sel);
+// Admin Modal References
+const btnAdminModalOpen = document.getElementById("btn-admin-modal-open");
+const adminLoginModal = document.getElementById("admin-login-modal");
+const btnModalClose = document.getElementById("btn-modal-close");
+const btnModalCancel = document.getElementById("btn-modal-cancel");
+const btnModalSubmit = document.getElementById("btn-modal-submit");
+const adminPinInput = document.getElementById("admin-pin-input");
+const adminLoginError = document.getElementById("admin-login-error");
+const tabBtnAdmin = document.getElementById("tab-btn-admin");
+const tabAdmin = document.getElementById("tab-admin");
+const btnAdminLogout = document.getElementById("btn-admin-logout");
+const btnAdminTriggerGdrive = document.getElementById("btn-admin-trigger-gdrive");
+const adminGdriveStatus = document.getElementById("admin-gdrive-status");
 
-function api(path, opts = {}) {
-  const init = { headers: { "Content-Type": "application/json" }, ...opts };
-  return fetch(path, init).then(async (r) => {
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const msg = (typeof data.detail === "object" ? data.detail.message : data.detail) || `HTTP ${r.status}`;
-      const err = new Error(msg);
-      err.status = r.status;
-      err.payload = data;
-      throw err;
-    }
-    return data;
-  });
-}
+// Vault References
+const vaultEmptyState = document.getElementById("vault-empty-state");
+const vaultList = document.getElementById("vault-list");
+const btnClearWrongs = document.getElementById("btn-clear-wrongs");
 
-function stars(level) {
-  const n = Math.max(0, Math.min(5, level | 0));
-  return "★".repeat(n) + "☆".repeat(5 - n);
-}
-
-// === init ===
-window.addEventListener("DOMContentLoaded", async () => {
-  $("#user-id").value = state.userId;
-  refreshUserOptions();
-
-  $("#login-btn").addEventListener("click", login);
-  $("#logout-btn").addEventListener("click", logout);
-  $("#test-type-select").addEventListener("change", onTestTypeSelectChange);
-  $("#select-test-type").addEventListener("click", selectTestType);
-  $("#upload-btn").addEventListener("click", uploadFiles);
-  $("#doc-check-all")?.addEventListener("click", () => setAllDocsChecked(true));
-  $("#doc-uncheck-all")?.addEventListener("click", () => setAllDocsChecked(false));
-  $("#generate-btn").addEventListener("click", generate);
-  $("#style-custom").addEventListener("keydown", onStyleCustomKeydown);
-  $("#style-custom-saved")?.addEventListener("change", onStyleCustomSavedChange);
-  refreshCustomStyleSelect();
-
-  // 직전 옵션 값 복원
-  const savedOpts = loadGenOptions();
-  if (savedOpts) {
-    if (Number.isFinite(savedOpts.n))     $("#n").value     = savedOpts.n;
-    if (Number.isFinite(savedOpts.mcq))   $("#mcq").value   = savedOpts.mcq;
-    if (Number.isFinite(savedOpts.short)) $("#short").value = savedOpts.short;
-    if (typeof savedOpts.difficulty === "string" && $("#difficulty"))
-      $("#difficulty").value = savedOpts.difficulty;
-    if (typeof savedOpts.extra === "string") $("#extra").value = savedOpts.extra;
-  }
-  // 사용자 변경 시 즉시 저장
-  ["n", "mcq", "short", "difficulty", "extra"].forEach((id) => {
-    document.getElementById(id)?.addEventListener("change", saveGenOptions);
-    document.getElementById(id)?.addEventListener("input", saveGenOptions);
-  });
-
-  renderStyleChips();
-  $("#refresh-tree").addEventListener("click", refreshAll);
-  $("#refresh-dashboard").addEventListener("click", refreshDashboard);
-  $("#refresh-scope")?.addEventListener("click", () => refreshScopeDashboard(true));
-  $("#practice-btn").addEventListener("click", practice);
-  $("#reset-user").addEventListener("click", resetUser);
-  // 히스토리 검색
-  $("#history-search")?.addEventListener("input", (ev) => {
-    state.historyFilter = ev.target.value.trim().toLowerCase();
-    renderHistoryPanel();
-  });
-  // 약점 노트 정렬 토글
-  $$(".wrong-toolbar .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.wrongSort = btn.dataset.sort || "recent";
-      $$(".wrong-toolbar .seg-btn").forEach((b) =>
-        b.classList.toggle("active", b === btn)
-      );
-      renderWrongNotes();
-    });
-  });
-
-  $("#claude-login").addEventListener("click", onClaudeLoginClick);
-  $("#auth-auto").addEventListener("click", tryAutoLogin);
-  $("#auth-submit").addEventListener("click", submitAuth);
-  $("#auth-logout").addEventListener("click", logoutAuth);
-  $$("#auth-modal [data-close]").forEach((el) => el.addEventListener("click", closeAuthModal));
-
-  // 모바일 사이드바 드로어
-  setupMobileNav();
-
-  await refreshAuthStatus();
-  // 로그인 상태 복원은 명시 [로그인] 버튼으로 (자동 로그인하지 않음)
+// Initialize Application
+document.addEventListener("DOMContentLoaded", () => {
+  initTabs();
+  initExamSelector();
+  initDifficultySelector();
+  initTypeSelector();
+  initAntiHaystack();
+  initAdminAuth();
+  updateWrongCount();
+  renderWrongVault();
+  switchExam("전기기사");
 });
 
-// === 모바일 사이드바 (드로어) ===
-function toggleMobileNav(force) {
-  const open = typeof force === "boolean" ? force : !document.body.classList.contains("nav-open");
-  document.body.classList.toggle("nav-open", open);
-  const bd = document.getElementById("sidebar-backdrop");
-  if (bd) bd.hidden = !open;
-  const btn = document.getElementById("nav-toggle");
-  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+// Toast Helper
+function showToast(msg) {
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 2800);
 }
 
-function setupMobileNav() {
-  const btn = document.getElementById("nav-toggle");
-  const bd = document.getElementById("sidebar-backdrop");
-  if (!btn || !bd) return;
-  btn.addEventListener("click", () => toggleMobileNav());
-  bd.addEventListener("click", () => toggleMobileNav(false));
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && document.body.classList.contains("nav-open")) {
-      toggleMobileNav(false);
+// Tab Switching
+function initTabs() {
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const targetTab = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-content").forEach(c => {
+        c.classList.remove("active");
+        c.style.display = "none";
+      });
+      btn.classList.add("active");
+      const targetEl = document.getElementById(targetTab);
+      if (targetEl) {
+        targetEl.classList.add("active");
+        targetEl.style.display = "block";
+      }
+      if (targetTab === "tab-vault") {
+        renderWrongVault();
+      }
+    });
+  });
+}
+
+// Exam Switching
+function initExamSelector() {
+  if (!examSelect) return;
+  examSelect.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val === "custom") {
+      document.getElementById("custom-exam-bar").style.display = "block";
+    } else {
+      document.getElementById("custom-exam-bar").style.display = "none";
+      switchExam(val);
     }
   });
-  // 데스크톱 폭으로 회복되면 드로어 상태 자동 정리
-  if (typeof window.matchMedia === "function") {
-    const mq = window.matchMedia("(min-width: 769px)");
-    const onChange = (e) => { if (e.matches) toggleMobileNav(false); };
-    if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
-    else if (typeof mq.addListener === "function") mq.addListener(onChange);
-  }
-}
 
-// === user login ===
-function login() {
-  const uid = $("#user-id").value.trim();
-  if (!uid) { alert("사용자 ID 를 입력하세요."); return; }
-  state.userId = uid;
-  state.loggedIn = true;
-  localStorage.setItem(LS_USER, uid);
-  rememberUser(uid);
-  state.knownUsers = loadKnownUsers();
-  refreshUserOptions();
-  renderLoginState();
-  // 게이트 1 활성화 — 테스트 타입은 사용자 선택 후 결정
-  setStepEnabled(1, true);
-  refreshAll();
-}
-
-function logout() {
-  state.loggedIn = false;
-  state.testType = null;
-  state.documentId = null;
-  state.sessionId = null;
-  state.questions = [];
-  state.tree = [];
-  state.wrongCache = { items: [], topics: [] };
-  state.scopeCache = null;
-  $("#history-recent").innerHTML = "";
-  $("#history-groups").innerHTML = "";
-  $("#dashboard-hint").textContent = "로그인 후 학습 현황이 표시됩니다.";
-  resetWidgets();
-  $("#wrong-list").innerHTML = "";
-  $("#wrong-summary").innerHTML = "";
-  $("#topics").innerHTML = "";
-  $("#questions").innerHTML = "";
-  $("#board-empty").style.display = "block";
-  $("#session-banner").hidden = true;
-  $("#active-test-type").hidden = true;
-  setStepEnabled(1, false);
-  setStepEnabled(2, false);
-  setStepEnabled(3, false);
-  $("#reset-user").disabled = true;
-  $("#practice-btn").disabled = true;
-  renderLoginState();
-  // 로그아웃 후 다시 빠른 선택 칩이 보이도록
-  renderKnownUsersQuick(state.knownUsers);
-}
-
-function renderLoginState() {
-  const el = $("#login-state");
-  if (state.loggedIn) {
-    el.textContent = `로그인됨: ${state.userId}`;
-    el.classList.add("connected");
-    $("#login-btn").hidden = true;
-    $("#logout-btn").hidden = false;
-    $("#user-id").disabled = true;
-    $("#reset-user").disabled = false;
-  } else {
-    el.textContent = "미로그인";
-    el.classList.remove("connected");
-    $("#login-btn").hidden = false;
-    $("#logout-btn").hidden = true;
-    $("#user-id").disabled = false;
-    $("#reset-user").disabled = true;
-  }
-}
-
-function setStepEnabled(n, enabled) {
-  const sec = $(`#gate-${n}`);
-  if (!sec) return;
-  sec.classList.toggle("disabled", !enabled);
-  sec.querySelectorAll("input, button, select, textarea").forEach((el) => {
-    if (el.type === "hidden") return;          // hidden #style 등 보호
-    el.disabled = !enabled;
-  });
-}
-
-async function refreshUserOptions() {
-  const local = loadKnownUsers();
-  let server = [];
-  try { server = (await api("/api/users")).map((r) => r.id); } catch (_) {}
-  const merged = Array.from(new Set([...local, ...server]));
-  state.knownUsers = merged;
-  const dl = $("#user-id-options");
-  dl.innerHTML = "";
-  merged.forEach((t) => {
-    const o = document.createElement("option");
-    o.value = t;
-    dl.appendChild(o);
-  });
-  renderKnownUsersQuick(merged);
-}
-
-// 헤더 #user-id 아래 "기존 ID" 빠른 선택 칩 렌더.
-// list: string[] (서버+로컬 merge 결과)
-function renderKnownUsersQuick(list) {
-  const box = document.getElementById("known-users-quick");
-  if (!box) return;
-  // 로그인 상태이거나 비어 있으면 숨김
-  if (state.loggedIn || !Array.isArray(list) || list.length === 0) {
-    box.hidden = true;
-    box.innerHTML = "";
-    return;
-  }
-  box.hidden = false;
-  box.innerHTML = "";
-
-  const label = document.createElement("span");
-  label.className = "quick-users-label";
-  label.textContent = "기존 ID:";
-  box.appendChild(label);
-
-  list.forEach((uid) => {
-    if (typeof uid !== "string" || !uid) return;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "chip-user";
-    btn.dataset.uid = uid;
-    btn.textContent = uid;
-    btn.addEventListener("click", () => {
-      const input = document.getElementById("user-id");
-      if (input) input.value = uid;
-      // 즉시 로그인 (login() 가 #user-id 값을 읽음)
-      try { login(); } catch (e) { console.warn("quick login failed", e); }
-      // 로그인 후 칩 영역 숨김 (login() 도 결국 renderKnownUsersQuick 을 호출하지만 보수적으로 즉시 처리)
-      box.hidden = true;
-    });
-    box.appendChild(btn);
-  });
-}
-
-// === test type 콤보박스 ===
-async function refreshTestTypeOptions() {
-  if (!state.loggedIn) return;
-  try {
-    const rows = await api(`/api/quiz/test-types?user_id=${encodeURIComponent(state.userId)}`);
-    state.knownTestTypes = rows.map((r) => ({
-      name: r.test_type,
-      docs: r.document_count,
-      last: r.last_uploaded_at,
-    }));
-  } catch (_) {
-    state.knownTestTypes = [];
-  }
-  renderTestTypeSelect();
-}
-
-function renderTestTypeSelect() {
-  const sel = $("#test-type-select");
-  const cur = state.testType;
-  sel.innerHTML = "";
-
-  const placeholder = document.createElement("option");
-  placeholder.value = "";
-  placeholder.disabled = true;
-  placeholder.textContent = "— 선택하세요 —";
-  if (!cur) placeholder.selected = true;
-  sel.appendChild(placeholder);
-
-  if (state.knownTestTypes.length > 0) {
-    const grp = document.createElement("optgroup");
-    grp.label = "📂 과거 테스트 타입";
-    state.knownTestTypes.forEach((tt) => {
-      const o = document.createElement("option");
-      o.value = tt.name;
-      const when = tt.last ? tt.last.replace("T", " ").slice(0, 10) : "";
-      o.textContent = `${tt.name}  (${tt.docs}문서${when ? ", " + when : ""})`;
-      if (cur === tt.name) o.selected = true;
-      grp.appendChild(o);
-    });
-    sel.appendChild(grp);
-  }
-
-  const newOpt = document.createElement("option");
-  newOpt.value = "__new__";
-  newOpt.textContent = "＋ 새 테스트 타입 만들기…";
-  sel.appendChild(newOpt);
-}
-
-function onTestTypeSelectChange(ev) {
-  const v = ev.target.value;
-  if (v === "__new__") {
-    $("#test-type-new-row").hidden = false;
-    $("#test-type-new").focus();
-  } else {
-    $("#test-type-new-row").hidden = true;
-  }
-}
-
-function selectTestType() {
-  if (!state.loggedIn) { alert("먼저 로그인하세요."); return; }
-  let tt;
-  const selVal = $("#test-type-select").value;
-  if (selVal === "__new__") {
-    tt = $("#test-type-new").value.trim();
-    if (!tt) { alert("새 테스트 타입 이름을 입력하세요."); return; }
-  } else {
-    tt = (selVal || "").trim();
-    if (!tt) { alert("테스트 타입을 선택하세요."); return; }
-  }
-  state.testType = tt;
-  $("#active-test-type").hidden = false;
-  $("#active-test-type").innerHTML = `🎯 활성 테스트 타입: <strong>${escapeHTML(tt)}</strong>`;
-  $("#test-type-new-row").hidden = true;
-  $("#test-type-new").value = "";
-  setStepEnabled(2, true);
-  populateActiveDoc();
-  refreshTestTypeOptions();
-  refreshScopeDashboard(false);
-}
-
-function populateActiveDoc() {
-  // 출제 범위 체크리스트 렌더 + 디폴트 전체 체크
-  const node = state.tree.find((n) => n.test_type === state.testType);
-  const docs = node ? node.documents : [];
-  const root = $("#doc-checklist");
-  root.innerHTML = "";
-
-  if (docs.length === 0) {
-    root.innerHTML = `<div class="hint" style="font-size:11px;color:#9ca3af">— 업로드 후 표시됩니다 —</div>`;
-    state.selectedDocIds = new Set();
-    state.documentId = null;
-    setStepEnabled(3, false);
-    $("#doc-check-all").disabled = true;
-    $("#doc-uncheck-all").disabled = true;
-    updateDocChecklistSummary(0, 0);
-    return;
-  }
-
-  // 새로 등장한 문서는 자동 체크 (사용자가 명시적으로 해제하지 않은 한)
-  const known = state.selectedDocIds;
-  const newSet = new Set();
-  docs.forEach((d) => {
-    if (known.size === 0 || known.has(d.id)) newSet.add(d.id);
-    // 새 문서 (이전 known 에 없던) 는 디폴트 체크
-    else if (!known.has(d.id) && !state._knownDocIds?.has?.(d.id)) newSet.add(d.id);
-  });
-  state.selectedDocIds = newSet;
-  state._knownDocIds = new Set(docs.map((d) => d.id));
-
-  docs.forEach((d) => {
-    const row = document.createElement("label");
-    row.className = "doc-row" + (state.selectedDocIds.has(d.id) ? "" : " unchecked");
-    const when = d.uploaded_at ? d.uploaded_at.replace("T", " ").slice(5, 16) : "";
-    row.innerHTML = `
-      <input type="checkbox" data-id="${d.id}" ${state.selectedDocIds.has(d.id) ? "checked" : ""} />
-      <span class="doc-name">📄 ${escapeHTML(d.filename)}</span>
-      <span class="doc-meta">${d.sessions.length}회차 · ${escapeHTML(when)}</span>
-    `;
-    row.querySelector("input").addEventListener("change", (ev) => {
-      const id = parseInt(ev.target.dataset.id, 10);
-      if (ev.target.checked) state.selectedDocIds.add(id);
-      else state.selectedDocIds.delete(id);
-      row.classList.toggle("unchecked", !ev.target.checked);
-      onSelectedDocsChanged();
-    });
-    root.appendChild(row);
-  });
-
-  $("#doc-check-all").disabled = false;
-  $("#doc-uncheck-all").disabled = false;
-  state.documentId = state.selectedDocIds.size ? Array.from(state.selectedDocIds)[0] : null;
-  setStepEnabled(3, state.selectedDocIds.size > 0);
-  updateDocChecklistSummary(state.selectedDocIds.size, docs.length);
-  $("#practice-btn").disabled = false;
-}
-
-function setAllDocsChecked(checked) {
-  $$("#doc-checklist input[type='checkbox']").forEach((cb) => {
-    const id = parseInt(cb.dataset.id, 10);
-    cb.checked = checked;
-    if (checked) state.selectedDocIds.add(id);
-    else state.selectedDocIds.delete(id);
-    cb.closest(".doc-row")?.classList.toggle("unchecked", !checked);
-  });
-  onSelectedDocsChanged();
-}
-
-function onSelectedDocsChanged() {
-  const total = $$("#doc-checklist input[type='checkbox']").length;
-  updateDocChecklistSummary(state.selectedDocIds.size, total);
-  state.documentId = state.selectedDocIds.size ? Array.from(state.selectedDocIds)[0] : null;
-  setStepEnabled(3, state.selectedDocIds.size > 0);
-}
-
-function updateDocChecklistSummary(checked, total) {
-  const el = $("#doc-checklist-summary");
-  if (!el) return;
-  el.textContent = total ? `${checked}/${total} 포함됨` : "";
-}
-
-// === 스타일 칩 (다중 선택) ===
-function allStyleOptions() {
-  const seen = new Set();
-  const out = [];
-  for (const s of DEFAULT_STYLES) {
-    if (!seen.has(s.value)) { seen.add(s.value); out.push({ ...s, custom: false }); }
-  }
-  for (const v of state.customStyles) {
-    if (!seen.has(v)) { seen.add(v); out.push({ value: v, label: v, custom: true }); }
-  }
-  return out;
-}
-
-function renderStyleChips() {
-  const root = $("#style-chips");
-  if (!root) return;
-  root.innerHTML = "";
-  allStyleOptions().forEach((s) => {
-    const chip = document.createElement("span");
-    chip.className = "style-chip" + (s.custom ? " custom" : "")
-                    + (state.selectedStyles.has(s.value) ? " active" : "");
-    chip.dataset.value = s.value;
-    chip.innerHTML = escapeHTML(s.label) +
-      (s.custom ? ` <span class="x" title="제거">×</span>` : "");
-    chip.addEventListener("click", (ev) => {
-      if (ev.target.classList.contains("x")) {
-        state.customStyles = state.customStyles.filter((v) => v !== s.value);
-        state.selectedStyles.delete(s.value);
-        localStorage.setItem(LS_STYLES, JSON.stringify(state.customStyles));
-        renderStyleChips();
-        refreshCustomStyleSelect();
+  const btnAddCustom = document.getElementById("btn-add-custom-exam");
+  const btnCancelCustom = document.getElementById("btn-cancel-custom-exam");
+  if (btnAddCustom) {
+    btnAddCustom.addEventListener("click", () => {
+      const name = document.getElementById("custom-exam-name").value.trim();
+      const subs = document.getElementById("custom-exam-subjects").value.trim();
+      if (!name) {
+        alert("시험 종목명을 입력하세요.");
         return;
       }
-      if (state.selectedStyles.has(s.value)) state.selectedStyles.delete(s.value);
-      else state.selectedStyles.add(s.value);
-      // 최소 1개는 유지
-      if (state.selectedStyles.size === 0) state.selectedStyles.add("기출");
-      syncStyleHidden();
-      renderStyleChips();
+      const subList = subs ? subs.split(",").map(s => s.trim()).filter(Boolean) : ["1과목 기본이론", "2과목 실무응용"];
+      subList.unshift("전과목 종합");
+
+      EXAMS_DATA[name] = {
+        name: name,
+        icon: "📝",
+        badge: "사용자 추가 시험 종목",
+        stats: { sessions: 0, files: 0, bundles: "1개" },
+        subjects: subList,
+        antiHaystackAnchor: `${name} 최신 출제기준 및 핵심 실무 법령/기술지침 집중 앵커링`,
+        bundles: [
+          {
+            id: `custom-${Date.now()}`,
+            title: `📦 ${name} NotebookLM 소스 패키지`,
+            filename: `${name}_통합패키지.pdf`,
+            pages: "준비 중",
+            desc: `${name} 기출문제 및 수험자료를 이곳에 업로드하여 NotebookLM으로 분석하세요.`,
+            badge: "커스텀 패키지",
+            url: "#"
+          }
+        ],
+        sessions: []
+      };
+
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = `📝 ${name} (사용자 등록)`;
+      opt.selected = true;
+      examSelect.insertBefore(opt, examSelect.lastElementChild);
+      document.getElementById("custom-exam-bar").style.display = "none";
+      switchExam(name);
     });
-    root.appendChild(chip);
-  });
-  syncStyleHidden();
+  }
+
+  if (btnCancelCustom) {
+    btnCancelCustom.addEventListener("click", () => {
+      document.getElementById("custom-exam-bar").style.display = "none";
+      examSelect.value = currentExamKey;
+    });
+  }
 }
 
-function syncStyleHidden() {
-  const arr = Array.from(state.selectedStyles);
-  $("#style").value = arr.join(", ");
-  saveGenOptions();
+function switchExam(examKey) {
+  if (!EXAMS_DATA[examKey]) return;
+  currentExamKey = examKey;
+  const exam = EXAMS_DATA[examKey];
+
+  if (examIcon) examIcon.textContent = exam.icon;
+  if (appTitle) appTitle.textContent = `${exam.name} 문제은행 & 모의고사 스튜디오`;
+  document.querySelectorAll(".current-exam-title").forEach(el => el.textContent = exam.name);
+
+  if (statSessions) statSessions.textContent = exam.stats.sessions;
+  if (statFiles) statFiles.textContent = exam.stats.files;
+  if (statExamName) statExamName.textContent = exam.name;
+
+  renderSubjectChips(exam.subjects);
+  renderBundles(exam.bundles);
+  renderYearFilters(exam.sessions);
+  renderExamTable(exam.sessions);
+  generatePrompt();
+
+  // Hide in-app quiz if active
+  if (inappQuizSection) inappQuizSection.style.display = "none";
 }
 
-function onStyleCustomKeydown(ev) {
-  if (ev.key !== "Enter") return;
-  ev.preventDefault();
-  const v = ev.target.value.trim();
-  if (!v) return;
-  rememberStyle(v);
-  state.customStyles = loadKnownStyles();
-  state.selectedStyles.add(v);
-  ev.target.value = "";
-  renderStyleChips();
-  refreshCustomStyleSelect();
-}
-
-function onStyleCustomSavedChange(ev) {
-  const v = ev.target.value;
-  if (!v) return;
-  state.selectedStyles.add(v);
-  // 다시 선택 가능하도록 placeholder 로 복귀
-  ev.target.value = "";
-  renderStyleChips();
-}
-
-function refreshCustomStyleSelect() {
-  const sel = $("#style-custom-saved");
-  if (!sel) return;
-  // 기존 옵션 비우고 placeholder + 저장된 사용자 정의 스타일들 추가
-  sel.innerHTML = "";
-  const ph = document.createElement("option");
-  ph.value = "";
-  ph.disabled = true;
-  ph.selected = true;
-  ph.textContent = state.customStyles.length
-    ? "＋ 저장된 사용자 정의 스타일…"
-    : "(저장된 사용자 정의 없음 — 우측에 입력 후 Enter)";
-  sel.appendChild(ph);
-  state.customStyles.forEach((s) => {
-    const o = document.createElement("option");
-    o.value = s;
-    o.textContent = s;
-    sel.appendChild(o);
+// Difficulty Selector
+function initDifficultySelector() {
+  if (!difficultyChips) return;
+  difficultyChips.querySelectorAll(".chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      difficultyChips.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      chip.classList.add("active");
+      currentDifficulty = chip.getAttribute("data-difficulty");
+      generatePrompt();
+    });
   });
 }
 
-// === auth (Claude) ===
-async function refreshAuthStatus() {
-  try {
-    const s = await api("/api/auth/claude");
-    state.authConfigured = !!s.configured;
-    renderAuthBadge(s);
-    const h = await api("/health");
-    state.healthMeta = h;
-    $("#llm-status").textContent = h.llm_configured
-      ? "LLM 연결됨"
-      : "LLM 미연결 — [Claude 로그인] 필요";
-  } catch (_) {
-    $("#llm-status").textContent = "서버 연결 실패";
+// Question Type Selector (단문형 vs 국어 언어영역형 2~3단락 장문 지문)
+function initTypeSelector() {
+  if (!typeChips) return;
+  typeChips.querySelectorAll(".chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      typeChips.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      chip.classList.add("active");
+      currentType = chip.getAttribute("data-type");
+      generatePrompt();
+    });
+  });
+}
+
+// Anti-Haystack Toggle
+function initAntiHaystack() {
+  if (!chkAntiHaystack) return;
+  chkAntiHaystack.addEventListener("change", () => {
+    antiHaystack = chkAntiHaystack.checked;
+    generatePrompt();
+  });
+  if (promptCountSelect) {
+    promptCountSelect.addEventListener("change", () => {
+      questionCount = parseInt(promptCountSelect.value, 10) || 5;
+      generatePrompt();
+    });
   }
 }
 
-function renderAuthBadge(s) {
-  const btn = $("#claude-login");
-  const label = $("#claude-label");
-  if (s.configured) {
-    btn.classList.add("connected");
-    const kind = s.token_kind === "oauth" ? "OAuth" :
-                 s.token_kind === "api-key" ? "API Key" : "Token";
-    const plan = s.plan_aware ? " · 플랜 토큰" : "";
-    label.textContent = `Claude 연결됨 (${kind}${plan})`;
-    $("#auth-logout").hidden = false;
-  } else {
-    btn.classList.remove("connected");
-    label.textContent = "Claude 로그인";
-    $("#auth-logout").hidden = true;
+// Render Subject Chips
+function renderSubjectChips(subjects) {
+  if (!subjectChips) return;
+  subjectChips.innerHTML = "";
+  currentSubject = subjects[0] || "전과목 종합";
+
+  subjects.forEach((subj, idx) => {
+    const btn = document.createElement("button");
+    btn.className = `chip ${idx === 0 ? "active" : ""}`;
+    btn.textContent = subj;
+    btn.addEventListener("click", () => {
+      subjectChips.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      btn.classList.add("active");
+      currentSubject = subj;
+      generatePrompt();
+    });
+    subjectChips.appendChild(btn);
+  });
+}
+
+// Render Bundles
+function renderBundles(bundles) {
+  if (!bundleGrid) return;
+  bundleGrid.innerHTML = "";
+
+  if (!bundles || bundles.length === 0) {
+    bundleGrid.innerHTML = `<p class="text-muted">등록된 소스 번들이 없습니다.</p>`;
+    return;
   }
+
+  bundles.forEach(b => {
+    const card = document.createElement("div");
+    card.className = "bundle-card";
+    card.innerHTML = `
+      <div class="bundle-card-header">
+        <span class="bundle-badge">${b.badge || "최적화 번들"}</span>
+        <span class="bundle-pages">${b.pages}</span>
+      </div>
+      <h3>${b.title}</h3>
+      <p>${b.desc}</p>
+      <div class="bundle-footer">
+        <span class="bundle-filename">📄 ${b.filename}</span>
+        <a href="${b.url}" download="${b.filename}" class="btn-download">다운로드 ➔</a>
+      </div>
+    `;
+    bundleGrid.appendChild(card);
+  });
 }
 
-function openAuthModal() {
-  $("#auth-error").hidden = true;
-  $("#auth-error").textContent = "";
-  $("#api-key").value = "";
-  $("#auth-modal").hidden = false;
-  setTimeout(() => $("#api-key").focus(), 0);
-}
-function closeAuthModal() { $("#auth-modal").hidden = true; }
+// Year Filters & Table Explorer
+function renderYearFilters(sessions) {
+  if (!yearFilters) return;
+  yearFilters.innerHTML = "";
+  if (!sessions || sessions.length === 0) return;
 
-async function onClaudeLoginClick() {
-  if (state.authConfigured) { openAuthModal(); return; }
-  try {
-    const s = await api("/api/auth/claude/login", { method: "POST" });
-    state.authConfigured = !!s.configured;
-    renderAuthBadge(s);
-    if (!s.configured) { openAuthModal(); showAuthError("자동 로그인 실패. 토큰을 직접 입력해 주세요."); }
-  } catch (e) {
-    openAuthModal();
-    showAuthError("자동 로그인 실패: " + e.message);
+  const years = new Set();
+  sessions.forEach(s => {
+    const y = (s.date || "").split("-")[0];
+    if (y) years.add(y);
+  });
+  const sortedYears = Array.from(years).sort().reverse();
+
+  const allPill = document.createElement("button");
+  allPill.className = "pill active";
+  allPill.textContent = "전체 연도";
+  allPill.addEventListener("click", () => {
+    yearFilters.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+    allPill.classList.add("active");
+    currentYearFilter = "ALL";
+    renderExamTable(sessions);
+  });
+  yearFilters.appendChild(allPill);
+
+  sortedYears.forEach(y => {
+    const pill = document.createElement("button");
+    pill.className = "pill";
+    pill.textContent = `${y}년`;
+    pill.addEventListener("click", () => {
+      yearFilters.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+      pill.classList.add("active");
+      currentYearFilter = y;
+      renderExamTable(sessions);
+    });
+    yearFilters.appendChild(pill);
+  });
+}
+
+function renderExamTable(sessions) {
+  if (!examTableBody) return;
+  examTableBody.innerHTML = "";
+
+  if (!sessions || sessions.length === 0) {
+    examTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px; color:#94a3b8;">등록된 기출문제 회차가 없습니다.</td></tr>`;
+    return;
   }
-}
-async function tryAutoLogin() {
-  try {
-    const s = await api("/api/auth/claude/login", { method: "POST" });
-    state.authConfigured = !!s.configured;
-    renderAuthBadge(s);
-    if (s.configured) closeAuthModal();
-    else showAuthError("자동 로그인 실패 — 토큰을 직접 입력해 주세요.");
-  } catch (e) { showAuthError(e.message); }
-}
-async function submitAuth() {
-  const key = $("#api-key").value.trim();
-  if (!key) { showAuthError("토큰을 입력하세요."); return; }
-  try {
-    const s = await api("/api/auth/claude", { method: "POST", body: JSON.stringify({ api_key: key }) });
-    state.authConfigured = !!s.configured;
-    renderAuthBadge(s);
-    closeAuthModal();
-  } catch (e) { showAuthError(e.message); }
-}
-async function logoutAuth() {
-  try {
-    const s = await api("/api/auth/claude", { method: "DELETE" });
-    state.authConfigured = !!s.configured;
-    renderAuthBadge(s);
-  } catch (e) { showAuthError(e.message); }
-}
-function showAuthError(msg) {
-  const el = $("#auth-error");
-  el.textContent = msg;
-  el.hidden = false;
+
+  const query = (bankSearch ? bankSearch.value.trim().toLowerCase() : "");
+  const filtered = sessions.filter(s => {
+    const y = (s.date || "").split("-")[0];
+    const matchYear = (currentYearFilter === "ALL" || y === currentYearFilter);
+    const matchQuery = !query || 
+      (s.session_name && s.session_name.toLowerCase().includes(query)) ||
+      (s.notes && s.notes.toLowerCase().includes(query)) ||
+      (s.date && s.date.includes(query));
+    return matchYear && matchQuery;
+  });
+
+  filtered.forEach(s => {
+    const tr = document.createElement("tr");
+    const isKEC = s.is_kec || (s.notes && s.notes.includes("KEC"));
+    tr.innerHTML = `
+      <td><strong>${s.date || "-"}</strong></td>
+      <td>${s.session_name || "-"}</td>
+      <td><span class="${isKEC ? "badge-kec" : "badge-legacy"}">${s.notes || "정기회차"}</span></td>
+      <td><a href="${s.teacher_pdf || '#'}" class="file-link" download>📥 해설집 (PDF)</a></td>
+      <td><a href="${s.student_pdf || '#'}" class="file-link" download>📝 학생용 (PDF)</a></td>
+      <td><a href="${s.cbt_url || '#'}" target="_blank" rel="noopener" class="file-link external">원문 열기 ↗</a></td>
+    `;
+    examTableBody.appendChild(tr);
+  });
 }
 
-// === upload (다중 파일) ===
-async function uploadFiles() {
-  if (!state.loggedIn) { alert("먼저 로그인하세요."); return; }
-  if (!state.testType) { alert("먼저 테스트 타입을 선택하세요."); return; }
-  const files = Array.from($("#file").files || []);
-  if (!files.length) { alert("파일을 1개 이상 선택하세요."); return; }
+if (bankSearch) {
+  bankSearch.addEventListener("input", () => {
+    const exam = EXAMS_DATA[currentExamKey];
+    if (exam) renderExamTable(exam.sessions);
+  });
+}
 
-  const btn = $("#upload-btn");
-  const prog = $("#upload-progress");
-  btn.disabled = true;
-  prog.hidden = false;
+// =============================================================================
+// Mode B: NotebookLM Needle-Focused Master Prompt Generator
+// =============================================================================
+function generatePrompt() {
+  if (!promptTextarea) return;
+  const exam = EXAMS_DATA[currentExamKey] || { name: currentExamKey, antiHaystackAnchor: "" };
 
-  const successes = [];
-  const skipped = [];
-  const failures = [];
-  for (let i = 0; i < files.length; i++) {
-    const f = files[i];
-    prog.textContent = `📤 ${i + 1}/${files.length} 업로드 중… (${f.name})`;
-    btn.textContent = `업로드 중 (${i + 1}/${files.length})…`;
-    const fd = new FormData();
-    fd.append("user_id", state.userId);
-    fd.append("test_type", state.testType);
-    fd.append("file", f);
-    try {
-      const data = await fetch("/api/upload", { method: "POST", body: fd }).then(async (r) => {
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) { const e = new Error("upload failed"); e.status = r.status; e.payload = d; throw e; }
-        return d;
-      });
-      successes.push(data.filename);
-      // 새 문서는 디폴트 체크
-      state.selectedDocIds.add(data.document_id);
-    } catch (e) {
-      if (e.status === 409 && e.payload && typeof e.payload.detail === "object") {
-        const d = e.payload.detail;
-        skipped.push(`${f.name} (이미 존재 — ${d.existing_filename})`);
-        // 이미 존재하는 문서도 체크리스트에 포함
-        if (d.existing_document_id) state.selectedDocIds.add(d.existing_document_id);
-      } else {
-        failures.push(`${f.name}: ${e.message || "알 수 없음"}`);
-      }
+  const diffName = currentDifficulty === "bachelor" ? "학사 수준 (기본 개념 & 빈출 기출 변형)"
+                 : currentDifficulty === "master"   ? "석사 수준 (실무 응용 & 복합 계산 풀이 과정 요구)"
+                 : "박사 수준 (심층 물리·수학적 원리 & 규정 예외조건/최신 신기술)";
+
+  const typeDesc = currentType === "passage"
+    ? "국어 언어영역형 2~3단락 장문장 지문 제시형\n  - 실제 산업 현장의 설비 점검 보고서, 시스템 장애 로그, 기술 검토 사양서를 2~3개 단락으로 구성한 [사례 지문]을 문제 상단에 제시하고, 지문 속 데이터를 종합 분석/추론하여 풀도록 출제할 것."
+    : "표준 4지선다형 (핵심 개념 및 공식 적용 능력을 신속하게 묻는 명확한 기출 유형)";
+
+  let prompt = `당신은 ${exam.name} 시험의 수석 출제위원 및 최고 기술 자문위원입니다.\n`;
+  prompt += `업로드된 소스 문서 원문(PDF/해설집)만을 100% 근거로 하여 다음 지침에 맞춰 실전 모의고사 ${questionCount}문항을 출제하고 정답과 해설을 제공하십시오.\n\n`;
+
+  prompt += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  prompt += `1. 시험 종목: ${exam.name}\n`;
+  prompt += `2. 대상 과목: ${currentSubject}\n`;
+  prompt += `3. 출제 난이도: ${diffName}\n`;
+  prompt += `4. 문항 형식: ${typeDesc}\n`;
+  prompt += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+  if (antiHaystack) {
+    prompt += `[⚠️ CRITICAL - 건초더미 효과(Needle in a Haystack) 방지 지침]\n`;
+    prompt += `- 전체 문서를 두루뭉술하게 요약하지 말고, 아래 지정된 정확한 문맥 앵커(Needle)에 100% 집중하여 출제하십시오:\n`;
+    prompt += `  ▶ 앵커 지침: ${exam.antiHaystackAnchor || "최신 개정 규범 및 핵심 단원 집중 타격"}\n`;
+    if (currentExamKey === "전기기사") {
+      prompt += `  ▶ 2021년 KEC 개정 이전의 구 규정(제1종/제2종/제3종/특별제3종 접지, 구 전압구분)은 절대 출제하지 말고, 최신 KEC 접지시스템(계통/보호/등전위본딩) 및 최신 전압 규정(AC 1000V 이하)만을 엄격히 적용하십시오.\n`;
     }
+    prompt += `\n`;
   }
 
-  prog.hidden = true;
-  prog.textContent = "";
-  btn.disabled = false;
-  btn.textContent = "업로드";
-  $("#file").value = "";
+  prompt += `[출제 요구사항 및 출력 양식]\n`;
+  prompt += `각 문항마다 아래 4개 요소를 빠짐없이 구조화하여 작성하십시오:\n\n`;
+  if (currentType === "passage") {
+    prompt += `【문항 N】\n`;
+    prompt += `[지문: 현장 보고서 / 장애 시나리오 / 설계 사양서 2~3개 단락]\n`;
+    prompt += `질문: ...\n`;
+  } else {
+    prompt += `【문항 N】 질문: ...\n`;
+  }
+  prompt += `① ...  ② ...  ③ ...  ④ ...\n\n`;
+  prompt += `▶ 정답: [1~4 중 번호]\n`;
+  prompt += `▶ 정답 상세 해설: [수식 풀이 및 법령/이론 원문 인용 근거]\n`;
+  prompt += `▶ ⚠️ 출제자 함정 분석 (Why it's a Trap):\n`;
+  prompt += `  - 수험생들이 오답 선지(Distractor)를 선택하게 만드는 전형적인 착각 패턴, 공식 오적용, 출제위원의 매력적인 함정을 분석하여 1단락으로 명시할 것.\n`;
+  prompt += `▶ 🔑 핵심 이론 키워드 & 공식 요약:\n`;
+  prompt += `  - 본 문항의 뼈대가 되는 핵심 키워드 3~5개 및 필수 암기 공식/규정 조항 요약.\n\n`;
 
-  const lines = [];
-  if (successes.length) lines.push(`✅ 성공 ${successes.length}개:\n  ${successes.join("\n  ")}`);
-  if (skipped.length)   lines.push(`⏭ 중복 스킵 ${skipped.length}개:\n  ${skipped.join("\n  ")}`);
-  if (failures.length)  lines.push(`❌ 실패 ${failures.length}개:\n  ${failures.join("\n  ")}`);
-  if (lines.length) alert(lines.join("\n\n"));
+  prompt += `수험생이 깊이 있는 사고를 하고 함정을 파악할 수 있도록 최상의 완성도로 출제해 주십시오.`;
 
-  await refreshAll();
+  promptTextarea.value = prompt;
 }
 
-// === generate ===
-async function generate() {
-  if (!state.loggedIn) { alert("먼저 로그인하세요."); return; }
-  if (!state.testType) { alert("먼저 테스트 타입을 선택하세요."); return; }
-  const docIds = Array.from(state.selectedDocIds || []);
-  if (!docIds.length) { alert("출제 범위에 포함할 강의노트를 1개 이상 체크하세요."); return; }
-  const styleStr = Array.from(state.selectedStyles).join(", ") || "기출";
-  const n = parseInt($("#n").value, 10) || 5;
-  const isPastexam = /(^|,\s*)기출(\s*,|$)/.test(styleStr);
-  const difficulty = $("#difficulty")?.value || "중";
-  const extraWithDifficulty = `난이도: ${difficulty}` +
-    ($("#extra").value ? `\n${$("#extra").value}` : "");
-  const payload = {
-    user_id: state.userId,
-    document_ids: docIds,
-    n: n,
-    type_mix: { mcq: parseInt($("#mcq").value, 10) || 0, short: parseInt($("#short").value, 10) || 0 },
-    style: styleStr,
-    extra_instructions: extraWithDifficulty,
+if (btnCopyPrompt) {
+  btnCopyPrompt.addEventListener("click", () => {
+    if (!promptTextarea) return;
+    promptTextarea.select();
+    navigator.clipboard.writeText(promptTextarea.value).then(() => {
+      showToast("📋 NotebookLM 맞춤 프롬프트가 복사되었습니다!");
+    }).catch(() => {
+      document.execCommand("copy");
+      showToast("📋 NotebookLM 맞춤 프롬프트가 복사되었습니다!");
+    });
+  });
+}
+
+// =============================================================================
+// Mode A: In-App Interactive CBT Quiz Session
+// =============================================================================
+if (btnStartInAppQuiz) {
+  btnStartInAppQuiz.addEventListener("click", async () => {
+    btnStartInAppQuiz.disabled = true;
+    btnStartInAppQuiz.textContent = "⏳ 모의고사 문제 생성 중...";
+
+    try {
+      const payload = {
+        exam: currentExamKey,
+        subject: currentSubject,
+        difficulty: currentDifficulty,
+        question_type: currentType,
+        anti_haystack: antiHaystack,
+        n: questionCount
+      };
+
+      const res = await fetch("/api/inapp/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) throw new Error("서버 응답 오류");
+      const data = await res.json();
+
+      if (!data.questions || data.questions.length === 0) {
+        throw new Error("출제된 문제가 없습니다.");
+      }
+
+      activeQuizState.questions = data.questions;
+      activeQuizState.currentIndex = 0;
+      activeQuizState.score = 0;
+      activeQuizState.answered = false;
+
+      inappQuizSection.style.display = "block";
+      inappQuizSection.scrollIntoView({ behavior: "smooth" });
+      renderInAppQuestion();
+      showToast(`🎯 ${data.questions.length}문항 인앱 모의고사가 시작되었습니다!`);
+
+    } catch (err) {
+      console.warn("In-app generate fallback to local engine:", err);
+      // Fallback: draw directly from offline seed questions if network fails
+      runOfflineFallbackQuiz();
+    } finally {
+      btnStartInAppQuiz.disabled = false;
+      btnStartInAppQuiz.textContent = "🚀 웹 인앱 모의고사 시작 (즉시 풀기 & 채점)";
+    }
+  });
+}
+
+function runOfflineFallbackQuiz() {
+  const sample = [
+    {
+      id: "FB-01",
+      exam: currentExamKey,
+      subject: currentSubject,
+      difficulty: currentDifficulty,
+      question_type: currentType,
+      stem: `${currentExamKey} [${currentSubject}] 핵심 이론 및 ${antiHaystack ? "최신 개정 규범" : "기출 빈출"}에 근거하여 올바른 판단을 내린 것은?`,
+      passage: currentType === "passage" ? "【현장 감리 점검 보고서】\n[단락 1] 대상 설비는 최신 규정을 적용하여 시공 중인 핵심 전산 및 배전 설비이다.\n[단락 2] 현장 측정 결과 접지 및 보호도체 본딩 상태가 확인되었으며, 과도 전압 억제 장치가 설치되었다.\n[단락 3] 감리원은 최신 기술기준에 맞추어 적합성 여부를 최종 판정하고자 한다." : null,
+      choices: ["① 구 규정 방식을 유지한다", "② 최신 개정 규범 및 등전위 본딩 체계를 전면 적용한다", "③ 절연 저항 측정을 생략한다", "④ 보호도체를 임의 분리한다"],
+      answer: 2,
+      explanation: "최신 개정 기술규범에서는 구 규정 접지방식을 폐지하고 등전위 본딩 및 계통접지를 통합 적용하도록 규정하고 있습니다.",
+      trap_analysis: "과거 기출문제에 익숙한 수험생이 폐지된 규정을 정답으로 오인하는 전형적인 함정입니다.",
+      keywords: ["최신 기술규정", "등전위 본딩", "안전 기준"],
+      formula: "Standard Specification Anchor"
+    }
+  ];
+
+  activeQuizState.questions = sample;
+  activeQuizState.currentIndex = 0;
+  activeQuizState.score = 0;
+  activeQuizState.answered = false;
+
+  inappQuizSection.style.display = "block";
+  inappQuizSection.scrollIntoView({ behavior: "smooth" });
+  renderInAppQuestion();
+}
+
+function renderInAppQuestion() {
+  const q = activeQuizState.questions[activeQuizState.currentIndex];
+  if (!q) return;
+
+  activeQuizState.answered = false;
+
+  // Header progress
+  document.getElementById("quiz-badge-info").textContent = `${q.exam} · ${q.difficulty === "bachelor" ? "학사" : q.difficulty === "master" ? "석사" : "박사"} 수준 · ${q.subject}`;
+  document.getElementById("quiz-step-indicator").textContent = `문항 ${activeQuizState.currentIndex + 1} / ${activeQuizState.questions.length}`;
+  document.getElementById("quiz-live-score").textContent = `정답 ${activeQuizState.score} / 진행 ${activeQuizState.currentIndex}`;
+
+  // Passage box
+  const passageBox = document.getElementById("quiz-passage-box");
+  const passageContent = document.getElementById("quiz-passage-content");
+  if (q.passage) {
+    passageBox.style.display = "block";
+    passageContent.textContent = q.passage;
+  } else {
+    passageBox.style.display = "none";
+  }
+
+  // Stem
+  document.getElementById("quiz-stem-text").textContent = `Q${activeQuizState.currentIndex + 1}. ${q.stem}`;
+
+  // Choices
+  const choicesContainer = document.getElementById("quiz-choices-container");
+  choicesContainer.innerHTML = "";
+
+  q.choices.forEach((choiceText, idx) => {
+    const choiceNum = idx + 1;
+    const btn = document.createElement("button");
+    btn.className = "quiz-choice-btn";
+    btn.textContent = choiceText;
+    btn.addEventListener("click", () => handleChoiceSelect(choiceNum, q));
+    choicesContainer.appendChild(btn);
+  });
+
+  // Hide feedback box
+  const feedbackBox = document.getElementById("quiz-feedback-box");
+  feedbackBox.style.display = "none";
+}
+
+function handleChoiceSelect(userChoice, question) {
+  if (activeQuizState.answered) return;
+  activeQuizState.answered = true;
+
+  const isCorrect = (userChoice === question.answer);
+  if (isCorrect) {
+    activeQuizState.score++;
+  } else {
+    // Record in Wrong Answers Vault
+    recordWrongAnswer(question, userChoice);
+  }
+
+  // Update live score
+  document.getElementById("quiz-live-score").textContent = `정답 ${activeQuizState.score} / 진행 ${activeQuizState.currentIndex + 1}`;
+
+  // Choice buttons visual update
+  const choiceButtons = document.querySelectorAll(".quiz-choice-btn");
+  choiceButtons.forEach((btn, idx) => {
+    btn.disabled = true;
+    const choiceNum = idx + 1;
+    if (choiceNum === question.answer) {
+      btn.classList.add("reveal-answer");
+    }
+    if (choiceNum === userChoice) {
+      btn.classList.add(isCorrect ? "selected-correct" : "selected-wrong");
+    }
+  });
+
+  // Show Feedback Box
+  const feedbackBox = document.getElementById("quiz-feedback-box");
+  const statusRow = feedbackBox.querySelector(".feedback-status-row");
+  const iconSpan = document.getElementById("feedback-result-icon");
+  const titleSpan = document.getElementById("feedback-result-title");
+
+  if (isCorrect) {
+    statusRow.className = "feedback-status-row correct";
+    iconSpan.textContent = "🎉";
+    titleSpan.textContent = "정답입니다!";
+  } else {
+    statusRow.className = "feedback-status-row wrong";
+    iconSpan.textContent = "❌";
+    titleSpan.textContent = `오답입니다. (정답: ${question.answer}번)`;
+  }
+
+  document.getElementById("feedback-explanation-text").textContent = question.explanation;
+  document.getElementById("feedback-trap-text").textContent = question.trap_analysis || "오답 선지 분석";
+
+  // Keywords & Formula
+  const keywordsContainer = document.getElementById("feedback-keywords-container");
+  keywordsContainer.innerHTML = "";
+  if (question.keywords && question.keywords.length > 0) {
+    question.keywords.forEach(kw => {
+      const tag = document.createElement("span");
+      tag.className = "keyword-pill";
+      tag.textContent = kw;
+      keywordsContainer.appendChild(tag);
+    });
+  }
+
+  const formulaBox = document.getElementById("feedback-formula-box");
+  if (question.formula) {
+    formulaBox.style.display = "block";
+    document.getElementById("feedback-formula-text").textContent = question.formula;
+  } else {
+    formulaBox.style.display = "none";
+  }
+
+  feedbackBox.style.display = "block";
+
+  // Next button behavior
+  const btnNext = document.getElementById("btn-quiz-next");
+  if (activeQuizState.currentIndex + 1 >= activeQuizState.questions.length) {
+    btnNext.textContent = "🏁 모의고사 종료 (오답노트 확인)";
+  } else {
+    btnNext.textContent = "다음 문제 풀기 ▶";
+  }
+}
+
+// Next Question Button
+const btnQuizNext = document.getElementById("btn-quiz-next");
+if (btnQuizNext) {
+  btnQuizNext.addEventListener("click", () => {
+    if (activeQuizState.currentIndex + 1 < activeQuizState.questions.length) {
+      activeQuizState.currentIndex++;
+      renderInAppQuestion();
+      inappQuizSection.scrollIntoView({ behavior: "smooth" });
+    } else {
+      // Completed session
+      const total = activeQuizState.questions.length;
+      const score = activeQuizState.score;
+      const pct = Math.round((score / total) * 100);
+      alert(`🏁 모의고사가 종료되었습니다!\n총 ${total}문항 중 ${score}문항 정답 (정답률: ${pct}%)\n오답노트 연구소에 틀린 문제가 자동 보관되었습니다.`);
+      inappQuizSection.style.display = "none";
+      // Switch to vault tab
+      const vaultTabBtn = document.querySelector('[data-tab="tab-vault"]');
+      if (vaultTabBtn) vaultTabBtn.click();
+    }
+  });
+}
+
+// =============================================================================
+// Wrong Answers Vault (오답노트 & 핵심 키워드 연구소)
+// =============================================================================
+function recordWrongAnswer(question, userChoice) {
+  const existingIdx = wrongVault.findIndex(w => w.id === question.id);
+  const record = {
+    id: question.id,
+    exam: question.exam,
+    subject: question.subject,
+    difficulty: question.difficulty,
+    stem: question.stem,
+    passage: question.passage,
+    choices: question.choices,
+    answer: question.answer,
+    userChoice: userChoice,
+    explanation: question.explanation,
+    trap_analysis: question.trap_analysis,
+    keywords: question.keywords || [],
+    formula: question.formula,
+    date: new Date().toLocaleDateString("ko-KR")
   };
 
-  const est = estimateGenSec(n, isPastexam, difficulty);
-  const diffNote = difficulty === "상" ? " · 50문장+ 지문" :
-                   difficulty === "최상" ? " · 70문장+ 지문 + 다단계 추론" : "";
-  const docNote = docIds.length > 1 ? ` · 노트 ${docIds.length}권` : "";
-  const handle = startGenProgress(
-    $("#generate-btn"),
-    `출제 중 (${n}문항 · ${difficulty}${diffNote}${docNote})`,
-    est.sec
-  );
-  let ok = false;
-  try {
-    const data = await api("/api/quiz/generate", { method: "POST", body: JSON.stringify(payload) });
-    state.sessionId = data.session_id || null;
-    state.answered = new Set();
-    state.questions = data.questions;
-    renderSessionBanner(false);
-    renderQuestions(data.questions);
-    refreshAll();
-    ok = true;
-  } catch (e) {
-    if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
-    else alert("출제 실패: " + e.message);
-  } finally {
-    stopGenProgress(handle, est.mode, n, isPastexam, ok);
+  if (existingIdx >= 0) {
+    wrongVault[existingIdx] = record;
+  } else {
+    wrongVault.unshift(record);
   }
+
+  localStorage.setItem("quiz_wrong_vault", JSON.stringify(wrongVault));
+  updateWrongCount();
 }
 
-function renderSessionBanner(historyMode) {
-  const banner = $("#session-banner");
-  if (!state.sessionId) { banner.hidden = true; return; }
-  const sess = state._lastSessionSummary;
-  const title = sess?.title || `회차 #${state.sessionId}`;
-  const score = sess
-    ? ` · ${sess.n_correct}/${sess.n_attempted} 정답 (전체 ${sess.n_questions}문항)`
-    : "";
-  banner.innerHTML = `
-    <span><strong>📂 ${escapeHTML(title)}</strong>${escapeHTML(score)}${historyMode ? " · 이력 보기" : ""}</span>
-    <button id="banner-close">닫기</button>
-  `;
-  banner.hidden = false;
-  $("#banner-close").addEventListener("click", () => {
-    state.sessionId = null;
-    state.questions = [];
-    state.answered.clear();
-    state._lastSessionSummary = null;
-    $("#questions").innerHTML = "";
-    $("#board-empty").style.display = "block";
-    banner.hidden = true;
+function updateWrongCount() {
+  if (statWrongs) statWrongs.textContent = wrongVault.length;
+}
+
+function renderWrongVault() {
+  if (!vaultList || !vaultEmptyState) return;
+
+  if (wrongVault.length === 0) {
+    vaultEmptyState.style.display = "block";
+    vaultList.innerHTML = "";
+    return;
+  }
+
+  vaultEmptyState.style.display = "none";
+  vaultList.innerHTML = "";
+
+  wrongVault.forEach((w, idx) => {
+    const card = document.createElement("div");
+    card.className = "vault-card";
+
+    const userChoiceText = w.choices && w.choices[w.userChoice - 1] ? w.choices[w.userChoice - 1] : `선택: ${w.userChoice}번`;
+    const correctChoiceText = w.choices && w.choices[w.answer - 1] ? w.choices[w.answer - 1] : `정답: ${w.answer}번`;
+
+    card.innerHTML = `
+      <div class="vault-card-header">
+        <span class="vault-exam-tag">${w.exam} · ${w.subject}</span>
+        <span class="text-muted" style="font-size:12px;">${w.date || ""}</span>
+      </div>
+      <div class="vault-stem">${w.stem}</div>
+      <div class="vault-choices-row">
+        <div class="vault-choice-item wrong">❌ 내가 찍은 오답: ${userChoiceText}</div>
+        <div class="vault-choice-item correct">✅ 올바른 정답: ${correctChoiceText}</div>
+      </div>
+      <div class="feedback-trap-card">
+        <h4>⚠️ 출제자 함정 분석</h4>
+        <p>${w.trap_analysis || "함정 패턴 분석"}</p>
+      </div>
+      <div class="feedback-explanation">
+        <h4>📖 상세 정답 해설</h4>
+        <p>${w.explanation}</p>
+      </div>
+      ${w.formula ? `<div class="formula-box" style="margin-bottom:12px;">공식: ${w.formula}</div>` : ""}
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div class="keyword-tags">
+          ${(w.keywords || []).map(k => `<span class="keyword-pill">${k}</span>`).join("")}
+        </div>
+        <button class="btn btn-sm btn-outline btn-retry-wrong" data-index="${idx}">🔄 이 오답 재도전</button>
+      </div>
+    `;
+
+    vaultList.appendChild(card);
+  });
+
+  document.querySelectorAll(".btn-retry-wrong").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      const idx = parseInt(e.target.getAttribute("data-index"), 10);
+      const target = wrongVault[idx];
+      if (target) {
+        // Switch to studio tab and launch 1 question session
+        document.querySelector('[data-tab="tab-studio"]').click();
+        activeQuizState.questions = [target];
+        activeQuizState.currentIndex = 0;
+        activeQuizState.score = 0;
+        activeQuizState.answered = false;
+        inappQuizSection.style.display = "block";
+        inappQuizSection.scrollIntoView({ behavior: "smooth" });
+        renderInAppQuestion();
+        showToast("🔄 선택한 오답 문항 재도전이 시작되었습니다!");
+      }
+    });
   });
 }
 
-function renderQuestions(qs) {
-  $("#board-empty").style.display = qs.length ? "none" : "block";
-  const root = $("#questions");
-  root.innerHTML = "";
+if (btnClearWrongs) {
+  btnClearWrongs.addEventListener("click", () => {
+    if (confirm("누적된 오답노트를 모두 비우시겠습니까?")) {
+      wrongVault = [];
+      localStorage.removeItem("quiz_wrong_vault");
+      updateWrongCount();
+      renderWrongVault();
+      showToast("오답노트가 초기화되었습니다.");
+    }
+  });
+}
 
-  // group_id 기준으로 인접 문제들을 묶어 렌더 (passage 한 번만 표시)
-  let i = 0;
-  let qNum = 1;
-  while (i < qs.length) {
-    const q = qs[i];
-    const gid = q.group_id;
-    if (gid) {
-      // 같은 group_id 인 연속 문제들을 한 그룹으로
-      const group = [q];
-      let j = i + 1;
-      while (j < qs.length && qs[j].group_id === gid) {
-        group.push(qs[j]);
-        j++;
+// =============================================================================
+// Admin Portal (PIN Authentication & System Console)
+// =============================================================================
+function initAdminAuth() {
+  if (adminToken) {
+    revealAdminUI();
+  }
+
+  if (btnAdminModalOpen) {
+    btnAdminModalOpen.addEventListener("click", () => {
+      if (adminToken) {
+        // Already logged in, switch to admin tab
+        if (tabBtnAdmin) {
+          tabBtnAdmin.click();
+        }
+      } else {
+        if (adminLoginModal) {
+          adminLoginModal.style.display = "flex";
+          if (adminPinInput) {
+            adminPinInput.value = "";
+            adminPinInput.focus();
+          }
+          if (adminLoginError) adminLoginError.style.display = "none";
+        }
       }
-      const wrapper = document.createElement("div");
-      wrapper.className = "q-group";
-      // 그룹 첫 문항 또는 그룹 내 어느 문항에든 passage 가 있으면 그것을 사용
-      const passage = group.find((x) => x.passage)?.passage;
-      if (passage) {
-        const pb = document.createElement("div");
-        pb.className = "passage-block";
-        pb.innerHTML = `<div class="passage-label">📖 지문</div>${escapeHTML(passage)}`;
-        wrapper.appendChild(pb);
-      }
-      group.forEach((gq) => {
-        wrapper.appendChild(renderCard(gq, qNum));
-        qNum++;
-      });
-      root.appendChild(wrapper);
-      i = j;
-    } else {
-      root.appendChild(renderCard(q, qNum));
-      qNum++;
-      i++;
-    }
-  }
-}
-
-function renderCard(q, idx) {
-  const card = document.createElement("div");
-  card.className = "q-card";
-  card.dataset.qid = q.id;
-  if (q.attempted) card.classList.add("attempted");
-  if (q.excluded) card.classList.add("excluded");
-
-  const tagHtml = q.topic_tag ? `<span class="topic-tag">${escapeHTML(q.topic_tag)}</span>` : "";
-  const stem = document.createElement("div");
-  stem.className = "stem";
-  stem.innerHTML = `Q${idx}. ${escapeHTML(q.stem)}${tagHtml}`;
-  card.appendChild(stem);
-
-  const disabled = q.attempted === true;
-
-  if (q.type === "mcq") {
-    (q.choices || []).forEach((c, i) => {
-      const lab = document.createElement("label");
-      lab.className = "choice" + (disabled ? " disabled" : "");
-      const checked = disabled && typeof q.user_answer === "number" && q.user_answer === i ? "checked" : "";
-      const dis = disabled ? "disabled" : "";
-      lab.innerHTML = `<input type="radio" name="q${q.id}" value="${i}" ${checked} ${dis}/> ${escapeHTML(c)}`;
-      card.appendChild(lab);
     });
-  } else {
-    const ta = document.createElement("textarea");
-    ta.placeholder = "주관식 답안을 입력하세요";
-    ta.dataset.role = "short-answer";
-    if (disabled) { ta.disabled = true; ta.value = q.user_answer ? String(q.user_answer) : ""; }
-    card.appendChild(ta);
   }
 
-  const actions = document.createElement("div");
-  actions.className = "actions";
-  const submitDisabled = disabled || q.excluded;
-  actions.innerHTML = `
-    <button class="submit" ${submitDisabled ? "disabled" : ""}>${disabled ? "제출됨" : "제출"}</button>
-    <button class="explain" ${disabled && !q.excluded ? "" : "disabled"}>🔍 해설 보기</button>
-    <button class="verify" title="강의노트 + 공식 자료로 정답 재검증">⚖️ 정답 검증</button>
-    <button class="similar" ${disabled && !q.excluded ? "" : "disabled"}>＋ 비슷한 문제</button>
-    <button class="exclude ${q.excluded ? "on" : ""}" title="이 문제를 다음 출제·채점에서 제외">
-      ${q.excluded ? "✓ 제외됨" : "🚫 제외"}
-    </button>
-  `;
-  card.appendChild(actions);
-
-  if (disabled && !q.excluded) {
-    state.answered.add(q.id);
-    const badge = document.createElement("div");
-    badge.className = "submitted-badge";
-    badge.textContent = "✅ 제출됨 — 해설을 보려면 [🔍 해설 보기]";
-    card.appendChild(badge);
-  }
-  if (q.excluded) {
-    const badge = document.createElement("div");
-    badge.className = "excluded-badge";
-    badge.textContent = "🚫 제외됨 — 다음 출제·채점에서 빠집니다. [✓ 제외됨] 다시 누르면 해제";
-    card.appendChild(badge);
-  }
-
-  actions.querySelector(".submit").addEventListener("click", () => submitAnswer(card, q));
-  actions.querySelector(".explain").addEventListener("click", () => fetchExplain(card, q));
-  actions.querySelector(".similar").addEventListener("click", (ev) => similar(q.id, ev));
-  actions.querySelector(".exclude").addEventListener("click", () => toggleExclude(card, q));
-  actions.querySelector(".verify").addEventListener("click", (ev) => verifyQuestion(card, q, ev));
-
-  return card;
-}
-
-async function verifyQuestion(card, q, event) {
-  const btn = event?.target?.closest("button.verify");
-  // 검증 호출은 LLM 비용이 들 수 있어 인라인 카운트다운(약 30초 가정)
-  const handle = btn ? startGenProgress(btn, "정답 검증 중", 30) : null;
-  try {
-    const data = await api(`/api/quiz/verify/${q.id}`, {
-      method: "POST",
-      body: JSON.stringify({ user_id: state.userId }),
+  if (btnModalClose) {
+    btnModalClose.addEventListener("click", () => {
+      if (adminLoginModal) adminLoginModal.style.display = "none";
     });
-    renderVerifyPanel(card, q, data);
-  } catch (e) {
-    if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
-    else alert("검증 실패: " + e.message);
-  } finally {
-    stopGenProgress(handle, "api", 1, false, true);
   }
-}
-
-function renderVerifyPanel(card, q, d) {
-  const old = card.querySelector(".verify-panel");
-  if (old) old.remove();
-  const div = document.createElement("div");
-  const verdict = d.verdict || "warning";
-  div.className = "verify-panel " + verdict;
-  const verdictLabel = { ok: "✅ 정답 일치", warning: "⚠️ 주의", conflict: "❌ 충돌" }[verdict] || "⚠️ 검토 필요";
-
-  const noteV = d.note_view || {};
-  const offV  = d.official_view || {};
-  const noteCons = noteV.consistent === true ? "✓ 일치" : noteV.consistent === false ? "✗ 불일치" : "?";
-  const offCons  = offV.consistent  === true ? "✓ 일치" : offV.consistent  === false ? "✗ 불일치" : "?";
-
-  let suggested = "";
-  if (d.suggested_answer != null && JSON.stringify(d.suggested_answer) !== JSON.stringify(d.stored_answer)) {
-    let asText = d.suggested_answer;
-    if (typeof asText === "number" && q.choices && q.choices[asText] != null) {
-      asText = `${asText + 1}. ${q.choices[asText]}`;
-    }
-    suggested = `<div class="row"><span class="tag">제안 정답</span><span><strong>${escapeHTML(String(asText))}</strong></span></div>`;
-  }
-
-  div.innerHTML = `
-    <h5>${verdictLabel} <span class="conf">신뢰도 ${Math.round((d.confidence || 0) * 100)}%</span></h5>
-    ${d.summary ? `<div>${escapeHTML(d.summary)}</div>` : ""}
-    <div class="row"><span class="tag">📘 강의노트</span><span>${escapeHTML(noteCons + " · " + (noteV.explanation || ""))}</span></div>
-    <div class="row"><span class="tag">🌐 공식 자료</span><span>${escapeHTML(offCons + " · " + (offV.explanation || "") + (offV.source_hint ? " (출처: " + offV.source_hint + ")" : ""))}</span></div>
-    ${suggested}
-  `;
-  card.appendChild(div);
-}
-
-async function toggleExclude(card, q) {
-  const next = !q.excluded;
-  const btn = card.querySelector(".exclude");
-  btn.disabled = true;
-  try {
-    const data = await api(`/api/quiz/exclude/${q.id}`, {
-      method: "POST",
-      body: JSON.stringify({ user_id: state.userId, excluded: next }),
+  if (btnModalCancel) {
+    btnModalCancel.addEventListener("click", () => {
+      if (adminLoginModal) adminLoginModal.style.display = "none";
     });
-    q.excluded = !!data.excluded;
-    // 카드 리렌더 (간단히 교체)
-    const fresh = renderCard(q, parseInt(card.querySelector(".stem").textContent.match(/Q(\d+)/)?.[1] || "1", 10));
-    card.replaceWith(fresh);
-    refreshWrong();
-  } catch (e) {
-    btn.disabled = false;
-    alert("제외 토글 실패: " + e.message);
   }
-}
 
-async function submitAnswer(card, q) {
-  let userAnswer;
-  if (q.type === "mcq") {
-    const sel = card.querySelector(`input[name="q${q.id}"]:checked`);
-    if (!sel) { alert("보기를 선택하세요."); return; }
-    userAnswer = parseInt(sel.value, 10);
-  } else {
-    userAnswer = card.querySelector("textarea[data-role='short-answer']").value.trim();
-    if (!userAnswer) { alert("답안을 입력하세요."); return; }
+  if (btnModalSubmit) {
+    btnModalSubmit.addEventListener("click", submitAdminLogin);
   }
-  const submitBtn = card.querySelector(".submit");
-  submitBtn.disabled = true;
-  submitBtn.textContent = "제출 중…";
-  try {
-    await api("/api/quiz/answer", {
-      method: "POST",
-      body: JSON.stringify({ user_id: state.userId, question_id: q.id, user_answer: userAnswer }),
+  if (adminPinInput) {
+    adminPinInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submitAdminLogin();
     });
-    submitBtn.textContent = "제출됨";
-    card.classList.add("attempted");
-    card.querySelectorAll("input[type=radio]").forEach((el) => (el.disabled = true));
-    card.querySelectorAll("label.choice").forEach((el) => el.classList.add("disabled"));
-    const ta = card.querySelector("textarea[data-role='short-answer']");
-    if (ta) ta.disabled = true;
-    card.querySelector(".explain").disabled = false;
-    card.querySelector(".similar").disabled = false;
-    state.answered.add(q.id);
-    if (!card.querySelector(".submitted-badge")) {
-      const badge = document.createElement("div");
-      badge.className = "submitted-badge";
-      badge.textContent = "✅ 제출됨 — 해설을 보려면 [🔍 해설 보기]";
-      card.appendChild(badge);
-    }
-    refreshDashboard();
-    refreshTree();
-    refreshWrong();
-  } catch (e) {
-    submitBtn.disabled = false;
-    submitBtn.textContent = "제출";
-    alert("제출 실패: " + e.message);
   }
-}
 
-async function fetchExplain(card, q) {
-  const btn = card.querySelector(".explain");
-  btn.disabled = true;
-  btn.textContent = "해설 불러오는 중…";
-  try {
-    const data = await api(`/api/quiz/explain/${q.id}?user_id=${encodeURIComponent(state.userId)}`);
-    renderFeedback(card, q, data);
-    btn.textContent = "🔍 해설 다시 보기";
-    btn.disabled = false;
-  } catch (e) {
-    btn.disabled = false;
-    btn.textContent = "🔍 해설 보기";
-    if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
-    else alert("해설 조회 실패: " + e.message);
-  }
-}
-
-function renderFeedback(card, q, data) {
-  const old = card.querySelector(".feedback");
-  if (old) old.remove();
-  const fb = document.createElement("div");
-  fb.className = "feedback" + (data.correct ? "" : " wrong");
-  let answerStr = data.correct_answer;
-  if (q.type === "mcq" && q.choices) answerStr = `${data.correct_answer + 1}. ${q.choices[data.correct_answer]}`;
-  const refs = (data.references || [])
-    .map((r) => `<blockquote>📖 <span class="ref-loc">doc#${r.document_id} · chunk#${r.chunk_id}</span><br>“${escapeHTML(r.snippet)}”</blockquote>`)
-    .join("");
-  fb.innerHTML = `
-    <h4>${data.correct ? "✅ 정답입니다" : "❌ 오답입니다"} — 체득 단계 ${stars(data.mastery_level)}</h4>
-    <div><strong>정답:</strong> ${escapeHTML(String(answerStr))}</div>
-    ${data.rationale ? `<div style="margin-top:6px"><strong>요약 해설:</strong> ${escapeHTML(data.rationale)}</div>` : ""}
-    <div class="references">${refs ? `<strong>📖 인용 근거</strong>${refs}` : ""}</div>
-  `;
-  card.appendChild(fb);
-}
-
-async function similar(questionId, event) {
-  const styleStr = Array.from(state.selectedStyles).join(", ") || "기출";
-  const isPastexam = /(^|,\s*)기출(\s*,|$)/.test(styleStr);
-  const difficulty = $("#difficulty")?.value || "중";
-  const est = estimateGenSec(1, isPastexam, difficulty);
-  // similar 호출은 카드 안 [+ 비슷한 문제] 버튼에서 옴 — 그 버튼을 찾아 인라인 카운트다운
-  const trigger = (event && event.target && event.target.closest("button.similar")) || null;
-  const handle = trigger ? startGenProgress(trigger, "비슷한 문제 출제 중", est.sec) : null;
-  let ok = false;
-  try {
-    const data = await api("/api/quiz/similar", {
-      method: "POST",
-      body: JSON.stringify({ user_id: state.userId, question_id: questionId }),
+  if (btnAdminLogout) {
+    btnAdminLogout.addEventListener("click", () => {
+      adminToken = null;
+      sessionStorage.removeItem("admin_token");
+      hideAdminUI();
+      document.querySelector('[data-tab="tab-studio"]').click();
+      showToast("관리자 세션에서 로그아웃되었습니다.");
     });
-    state.questions = state.questions.concat(data.questions);
-    const root = $("#questions");
-    data.questions.forEach((q, i) =>
-      root.appendChild(renderCard(q, state.questions.length - data.questions.length + i + 1))
-    );
-    ok = true;
-  } catch (e) {
-    if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
-    else alert("비슷한 문제 출제 실패: " + e.message);
-  } finally {
-    stopGenProgress(handle, est.mode, 1, isPastexam, ok);
   }
-}
 
-// === history panel (좌측 사이드바: 카드 리스트 + 그룹 헤더) ===
-async function refreshTree() {
-  if (!state.loggedIn) return;
-  try {
-    state.tree = await api(`/api/quiz/tree?user_id=${encodeURIComponent(state.userId)}`);
-    renderHistoryPanel();
-  } catch (e) { console.warn("tree", e); }
-}
+  if (btnAdminTriggerGdrive) {
+    btnAdminTriggerGdrive.addEventListener("click", async () => {
+      btnAdminTriggerGdrive.disabled = true;
+      btnAdminTriggerGdrive.textContent = "동기화 진행 중...";
+      if (adminGdriveStatus) adminGdriveStatus.textContent = "Google Drive 동기화 작업 시작...";
 
-// 트리(test_type→doc→session) 를 평탄화하여 세션 목록으로 변환
-function flattenSessions() {
-  const out = [];
-  (state.tree || []).forEach((tt) => {
-    (tt.documents || []).forEach((doc) => {
-      (doc.sessions || []).forEach((s) => {
-        out.push({
-          id: s.id,
-          title: s.title || "",
-          created_at: s.created_at,
-          n_questions: s.n_questions,
-          n_attempted: s.n_attempted,
-          n_correct: s.n_correct,
-          test_type: tt.test_type,
-          doc_id: doc.id,
-          doc_filename: doc.filename,
+      try {
+        const res = await fetch("/api/admin/sync-gdrive", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Admin-Token": adminToken || ""
+          }
         });
-      });
+        const data = await res.json();
+        if (data.ok) {
+          adminGdriveStatus.textContent = `✅ 성공: ${data.synced_files}개 패키지 동기화 완료!`;
+          showToast("Google Drive 동기화가 성공적으로 완료되었습니다.");
+        } else {
+          adminGdriveStatus.textContent = `⚠️ 오류: ${data.error || "동기화 실패"}`;
+        }
+      } catch (e) {
+        adminGdriveStatus.textContent = "서버 통신 실패";
+      } finally {
+        btnAdminTriggerGdrive.disabled = false;
+        btnAdminTriggerGdrive.textContent = "Google Drive 동기화 즉시 실행";
+      }
     });
-  });
-  // 새로운 순으로 정렬
-  out.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
-  return out;
-}
-
-// 세션 카드 — 한 줄 요약 [ 84% · 4/26 · 20문항 · 기출 ]
-function makeSessionCard(s) {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "session-card" + (state.sessionId === s.id ? " active" : "");
-  const when = s.created_at ? s.created_at.replace("T", " ").slice(5, 16) : "";
-  const pct = s.n_attempted > 0 ? Math.round((s.n_correct / s.n_attempted) * 100) : null;
-  const scoreCls = pct == null ? "" : pct >= 80 ? "good" : pct >= 50 ? "mid" : "low";
-  const scoreLabel = pct == null
-    ? `<span class="score">미응시</span>`
-    : `<span class="score ${scoreCls}">${pct}%</span>`;
-  // 제목에 스타일 힌트 추출 (예: "… · 기출")
-  const styleHint = (s.title || "").split("·").slice(-1)[0]?.trim() || "";
-  const isStyle = styleHint && styleHint.length <= 8 && !/\d/.test(styleHint);
-  const stylePill = isStyle ? `<span class="meta-pill style">${escapeHTML(styleHint)}</span>` : "";
-  btn.innerHTML = `
-    <div class="row1">
-      ${scoreLabel}
-      <span class="meta-pill">${s.n_correct}/${s.n_attempted || 0}</span>
-      <span class="meta-pill">${s.n_questions}문항</span>
-      ${stylePill}
-    </div>
-    <div class="row2">${escapeHTML(when)}${s.doc_filename ? " · " + escapeHTML(s.doc_filename) : ""}</div>
-  `;
-  btn.addEventListener("click", () => loadSession(s.id));
-  return btn;
-}
-
-function matchesFilter(s, q) {
-  if (!q) return true;
-  const hay = [
-    s.title || "",
-    s.doc_filename || "",
-    s.test_type || "",
-    s.created_at || "",
-    s.n_correct != null && s.n_attempted
-      ? `${Math.round((s.n_correct / s.n_attempted) * 100)}%`
-      : "",
-  ].join(" ").toLowerCase();
-  return hay.includes(q);
-}
-
-function renderHistoryPanel() {
-  const recentRoot = $("#history-recent");
-  const groupRoot = $("#history-groups");
-  if (!recentRoot || !groupRoot) return;
-  recentRoot.innerHTML = "";
-  groupRoot.innerHTML = "";
-
-  if (!state.tree || state.tree.length === 0) {
-    groupRoot.innerHTML = '<div class="history-empty">아직 등록된 데이터가 없습니다.</div>';
-    return;
-  }
-
-  const all = flattenSessions();
-  const q = state.historyFilter;
-  const filtered = all.filter((s) => matchesFilter(s, q));
-
-  // 최근 5개 (필터 미적용 — 빠른 진입용)
-  if (!q && all.length > 0) {
-    const head = document.createElement("div");
-    head.className = "group-title";
-    head.textContent = `최근 세션 ${Math.min(5, all.length)}개`;
-    recentRoot.appendChild(head);
-    all.slice(0, 5).forEach((s) => recentRoot.appendChild(makeSessionCard(s)));
-  }
-
-  // test_type 별 collapsible 섹션
-  const groups = new Map();
-  filtered.forEach((s) => {
-    if (!groups.has(s.test_type)) groups.set(s.test_type, []);
-    groups.get(s.test_type).push(s);
-  });
-
-  if (groups.size === 0) {
-    groupRoot.innerHTML = '<div class="history-empty">검색 결과가 없습니다.</div>';
-    return;
-  }
-
-  groups.forEach((sessions, tt) => {
-    // 평균 점수
-    const scored = sessions.filter((s) => s.n_attempted > 0);
-    const avg = scored.length
-      ? Math.round(
-          (scored.reduce(
-            (a, s) => a + s.n_correct / s.n_attempted, 0
-          ) / scored.length) * 100
-        )
-      : null;
-    const avgCls = avg == null ? "" : avg >= 80 ? "" : avg >= 50 ? "mid" : "low";
-    const open = q !== "" || state.historyGroupOpen.has(tt) ||
-                 state.testType === tt;
-    const det = document.createElement("details");
-    det.className = "history-group";
-    if (open) det.open = true;
-    det.innerHTML = `
-      <summary class="group-head">
-        <span class="caret">▶</span>
-        <span class="label">📂 ${escapeHTML(tt)}</span>
-        ${avg != null ? `<span class="badge score ${avgCls}">평균 ${avg}%</span>` : ""}
-        <span class="badge">${sessions.length}회</span>
-      </summary>
-      <div class="group-body"></div>
-    `;
-    const body = det.querySelector(".group-body");
-    sessions.forEach((s) => body.appendChild(makeSessionCard(s)));
-    det.addEventListener("toggle", () => {
-      if (det.open) state.historyGroupOpen.add(tt);
-      else state.historyGroupOpen.delete(tt);
-    });
-    // 그룹 헤더 클릭 시 (caret 이외) 활성 테스트 타입 전환은 사용자 명시적 액션으로만
-    det.querySelector("summary.group-head").addEventListener("dblclick", (ev) => {
-      ev.preventDefault();
-      state.testType = tt;
-      $("#active-test-type").hidden = false;
-      $("#active-test-type").innerHTML = `🎯 활성 테스트 타입: <strong>${escapeHTML(tt)}</strong>`;
-      setStepEnabled(2, true);
-      populateActiveDoc();
-      refreshScopeDashboard(false);
-    });
-    groupRoot.appendChild(det);
-  });
-}
-
-// 호환성 — 기존 코드 일부에서 renderTree() 호출 가능 (selectTestType 로컬 등)
-function renderTree() { renderHistoryPanel(); }
-
-async function loadSession(sid) {
-  try {
-    const data = await api(`/api/quiz/sessions/${sid}?user_id=${encodeURIComponent(state.userId)}`);
-    state.sessionId = sid;
-    state._lastSessionSummary = data.session;
-    state.questions = data.questions.map((q) => ({
-      id: q.id, type: q.type, stem: q.stem, choices: q.choices,
-      topic_tag: q.topic_tag, attempted: q.attempted, user_answer: q.user_answer,
-      excluded: !!q.excluded,
-      passage: q.passage || null, group_id: q.group_id || null,
-    }));
-    state.answered = new Set(data.questions.filter((q) => q.attempted).map((q) => q.id));
-    renderSessionBanner(true);
-    renderQuestions(state.questions);
-    renderTree();
-  } catch (e) { alert("회차 조회 실패: " + e.message); }
-}
-
-// === dashboard (위젯 그리드 — 한 정보 = 한 위젯) ===
-function resetWidgets() {
-  $("#w-sessions-big").textContent = "—";
-  $("#w-sessions-sub").textContent = "로그인 필요";
-  $("#w-sessions-spark").innerHTML = "";
-  $("#w-score-big").textContent = "—";
-  $("#w-score-big").className = "widget-big";
-  $("#w-score-sub").textContent = "직전 세션 대비 변화";
-  $("#w-mastery-bar").innerHTML = "";
-  $("#w-mastery-sub").textContent = "5단계 분포";
-  $("#w-weak-list").innerHTML = '<li class="widget-empty">데이터 없음</li>';
-  $("#w-coverage-arc")?.setAttribute("stroke-dasharray", "0 999");
-  $("#w-coverage-text").textContent = "—";
-  $("#w-coverage-sub").textContent = "테스트 타입 선택";
-  $("#w-recent-line").innerHTML = "";
-  $("#w-recent-sub").textContent = "최근 5세션 점수";
-}
-
-async function refreshDashboard() {
-  if (!state.loggedIn) {
-    resetWidgets();
-    $("#dashboard-hint").textContent = "로그인 후 학습 현황이 표시됩니다.";
-    return;
-  }
-  try {
-    const [dash, sessions] = await Promise.all([
-      api(`/api/quiz/dashboard?user_id=${encodeURIComponent(state.userId)}`),
-      api(`/api/quiz/sessions?user_id=${encodeURIComponent(state.userId)}`).catch(() => []),
-    ]);
-    renderDashboardWidgets(dash || [], sessions || []);
-  } catch (e) {
-    console.warn("dashboard", e);
-    $("#dashboard-hint").textContent = "대시보드 로드 실패: " + e.message;
   }
 }
 
-function renderDashboardWidgets(items, sessions) {
-  const hint = $("#dashboard-hint");
-  if ((!items || items.length === 0) && (!sessions || sessions.length === 0)) {
-    resetWidgets();
-    hint.textContent = "테스트 타입을 만들고 강의노트를 업로드하면 통계가 표시됩니다.";
-    return;
-  }
-  hint.textContent = `${(items || []).length}개 테스트 타입 · ${(sessions || []).length}세션`;
-
-  // ---- W1 총 세션 + 7일 sparkline ----
-  const totalSessions = (sessions || []).length;
-  $("#w-sessions-big").textContent = totalSessions;
-  // 최근 7일 일별 카운트
-  const days = []; // [{label, n}]
-  const today = new Date();
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    const key = d.toISOString().slice(0, 10);
-    days.push({ key, n: 0, label: `${d.getMonth() + 1}/${d.getDate()}` });
-  }
-  (sessions || []).forEach((s) => {
-    if (!s.created_at) return;
-    const k = s.created_at.slice(0, 10);
-    const idx = days.findIndex((x) => x.key === k);
-    if (idx >= 0) days[idx].n += 1;
-  });
-  const last7 = days.reduce((a, x) => a + x.n, 0);
-  $("#w-sessions-sub").textContent = `최근 7일 ${last7}세션`;
-  const maxN = Math.max(1, ...days.map((d) => d.n));
-  $("#w-sessions-spark").innerHTML = days
-    .map((d, i) => {
-      const h = d.n === 0 ? 2 : Math.round((d.n / maxN) * 22);
-      const cls = d.n === 0 ? "zero" : i === days.length - 1 ? "today" : "";
-      return `<span class="bar ${cls}" style="height:${h}px" title="${d.label}: ${d.n}세션"></span>`;
-    })
-    .join("");
-
-  // ---- W2 평균 점수 + 직전 세션 대비 ----
-  const scored = (sessions || []).filter((s) => s.n_attempted > 0);
-  const avgRate = scored.length
-    ? scored.reduce((a, s) => a + s.n_correct / s.n_attempted, 0) / scored.length
-    : null;
-  const avgPct = avgRate == null ? null : Math.round(avgRate * 100);
-  $("#w-score-big").textContent = avgPct == null ? "—" : `${avgPct}%`;
-  // delta = 가장 최근 응시 세션 vs 그 이전 세션
-  if (scored.length >= 2) {
-    const a = Math.round((scored[0].n_correct / scored[0].n_attempted) * 100);
-    const b = Math.round((scored[1].n_correct / scored[1].n_attempted) * 100);
-    const d = a - b;
-    const cls = d > 0 ? "delta-up" : d < 0 ? "delta-down" : "delta-flat";
-    const sign = d > 0 ? "▲ +" : d < 0 ? "▼ " : "= ";
-    $("#w-score-sub").innerHTML =
-      `직전 ${a}% <span class="${cls}">${sign}${d > 0 ? d : d}%p</span>`;
-    $("#w-score-big").className = "widget-big" + (d > 0 ? " up" : d < 0 ? " down" : "");
-  } else if (scored.length === 1) {
-    $("#w-score-sub").textContent = "응시 세션 1개 — 비교 불가";
-    $("#w-score-big").className = "widget-big";
-  } else {
-    $("#w-score-sub").textContent = "아직 응시 없음";
-    $("#w-score-big").className = "widget-big";
-  }
-
-  // ---- W3 마스터리 5단계 분포 (wrongCache.topics) ----
-  const topics = state.wrongCache?.topics || [];
-  const buckets = [0, 0, 0, 0, 0]; // m1..m5
-  topics.forEach((t) => {
-    const lv = Math.max(1, Math.min(5, parseInt(t.level || 0, 10) || 1));
-    buckets[lv - 1] += 1;
-  });
-  const masTotal = buckets.reduce((a, b) => a + b, 0);
-  const bar = $("#w-mastery-bar");
-  if (masTotal === 0) {
-    bar.innerHTML = `<span class="m1" style="flex:1; background:#e5e7eb; color:#9ca3af">데이터 없음</span>`;
-    $("#w-mastery-sub").textContent = "토픽 마스터리가 누적되면 표시";
-  } else {
-    bar.innerHTML = buckets
-      .map((n, i) => {
-        const flex = n === 0 ? 0 : n;
-        return `<span class="m${i + 1}" style="flex:${flex}" title="Lv${i + 1}: ${n}개">${n > 0 ? n : ""}</span>`;
-      })
-      .join("");
-    const mastered = buckets[4];
-    $("#w-mastery-sub").textContent = `${masTotal}개 토픽 · 마스터됨 ${mastered}`;
-  }
-
-  // ---- W4 약점 Top 3 ----
-  const allWeak = [];
-  (items || []).forEach((it) => {
-    (it.weak_topics || []).forEach((w) =>
-      allWeak.push({
-        topic: w.topic_tag,
-        level: w.level,
-        wrong: w.wrong_count || 0,
-        tt: it.test_type,
-      })
-    );
-  });
-  allWeak.sort((a, b) => (a.level - b.level) || (b.wrong - a.wrong));
-  const top3 = [];
-  const seen = new Set();
-  for (const w of allWeak) {
-    if (seen.has(w.topic)) continue;
-    seen.add(w.topic);
-    top3.push(w);
-    if (top3.length >= 3) break;
-  }
-  const weakUl = $("#w-weak-list");
-  if (top3.length === 0) {
-    weakUl.innerHTML = '<li class="widget-empty">약점 없음 · 좋아요!</li>';
-  } else {
-    weakUl.innerHTML = top3
-      .map(
-        (w) =>
-          `<li>${escapeHTML(w.topic)} <small>Lv${w.level} · 오답${w.wrong}회</small></li>`
-      )
-      .join("");
-  }
-
-  // ---- W5 범위 커버리지 (scopeCache 가 있을 때만) ----
-  const sc = state.scopeCache;
-  if (sc && sc.coverage_pct != null) {
-    const pct = Math.max(0, Math.min(100, Math.round(sc.coverage_pct)));
-    const arc = $("#w-coverage-arc");
-    const C = 2 * Math.PI * 24;             // 약 150.8
-    const filled = (pct / 100) * C;
-    arc.setAttribute("stroke-dasharray", `${filled.toFixed(2)} ${(C - filled).toFixed(2)}`);
-    arc.setAttribute("stroke", pct >= 80 ? "#16a34a" : pct >= 50 ? "#eab308" : "#dc2626");
-    $("#w-coverage-text").textContent = `${pct}%`;
-    $("#w-coverage-sub").textContent =
-      `${state.testType || ""} · 시험범위 ${sc.scope_total || 0}개`;
-  } else {
-    $("#w-coverage-arc")?.setAttribute("stroke-dasharray", "0 999");
-    $("#w-coverage-text").textContent = "—";
-    $("#w-coverage-sub").textContent = state.testType
-      ? "범위 분석 대기 중"
-      : "테스트 타입 선택 시 분석";
-  }
-
-  // ---- W6 최근 5세션 점수 미니 라인 ----
-  const recent = (sessions || []).slice(0, 5).reverse();
-  const line = $("#w-recent-line");
-  if (recent.length === 0) {
-    line.innerHTML = '<div class="widget-empty" style="font-size:11px;color:#9ca3af">데이터 없음</div>';
-    $("#w-recent-sub").textContent = "최근 5세션 점수";
-  } else {
-    line.innerHTML = recent
-      .map((s) => {
-        const has = s.n_attempted > 0;
-        const pct = has ? Math.round((s.n_correct / s.n_attempted) * 100) : 0;
-        const h = has ? Math.max(2, Math.round((pct / 100) * 32)) : 2;
-        const cls = !has ? "empty" : pct >= 80 ? "good" : pct >= 50 ? "mid" : "low";
-        const when = s.created_at ? s.created_at.slice(5, 10) : "";
-        const tip = has ? `${when} · ${pct}%` : `${when} · 미응시`;
-        return `<span class="pt ${cls}" style="height:${h}px" data-tip="${escapeHTML(tip)}"></span>`;
-      })
-      .join("");
-    $("#w-recent-sub").textContent =
-      `오래된순 → 최근 (${recent.length}세션)`;
-  }
-}
-
-// === scope dashboard (시험 범위 분석) ===
-async function refreshScopeDashboard(forceRefresh) {
-  if (!state.loggedIn || !state.testType) {
-    $("#scope-dashboard").hidden = true;
-    return;
-  }
-  $("#scope-dashboard").hidden = false;
-  const summary = $("#scope-summary");
-  summary.textContent = forceRefresh ? "재분석 중… (LLM 호출, 시간 소요)" : "분석 중…";
-  const grid = $("#scope-grid");
-  grid.innerHTML = "";
-  try {
-    const url = `/api/quiz/scope-dashboard?user_id=${encodeURIComponent(state.userId)}`
-      + `&test_type=${encodeURIComponent(state.testType)}`
-      + (forceRefresh ? "&refresh=true" : "");
-    const data = await api(url);
-    renderScopeDashboard(data);
-  } catch (e) {
-    summary.textContent = "분석 실패: " + e.message;
-  }
-}
-
-function renderScopeDashboard(d) {
-  state.scopeCache = d;
-  // 커버리지 위젯 즉시 반영 (대시보드 다시 풀로드는 안 함)
-  try { refreshDashboard(); } catch (_) {}
-  const summary = $("#scope-summary");
-  const cov = d.coverage_pct == null ? "-" : `${d.coverage_pct}%`;
-  const tot = d.totals || {};
-  const wr = tot.wrong_rate == null ? "-" : `${Math.round(tot.wrong_rate * 100)}%`;
-  const srcLabel = { file: "📁 파일", cache: "💾 캐시", llm: "🤖 LLM", empty: "❓ 없음" }[d.scope_source] || d.scope_source;
-  summary.textContent =
-    `[${srcLabel}] 시험범위 ${d.scope_total}개 · 노트 ${d.note_total}개 · 커버리지 ${cov} · ` +
-    `풀이 ${tot.attempted || 0}/${tot.asked || 0} · 오답률 ${wr}`;
-
-  const grid = $("#scope-grid");
-  grid.innerHTML = "";
-
-  grid.appendChild(renderScopeCol("covered", "✅ 커버됨", "노트가 다루는 시험범위", d.covered, true));
-  grid.appendChild(renderScopeCol("missing", "❗ 갭", "시험범위지만 노트에 없음", d.missing, true));
-  grid.appendChild(renderScopeCol("extra",   "➕ 추가",  "노트에 있지만 시험범위 밖", d.extra, false));
-}
-
-function renderScopeCol(kind, title, desc, items, withSection) {
-  const col = document.createElement("div");
-  col.className = "scope-col " + kind;
-  col.innerHTML = `<h4>${title} <span class="count">${items.length}</span></h4>
-                   <div class="hint" style="font-size:10px;color:#9ca3af">${escapeHTML(desc)}</div>
-                   <div class="scrolly"></div>`;
-  const inner = col.querySelector(".scrolly");
-  if (!items.length) {
-    inner.innerHTML = `<div class="empty-note">— 항목 없음 —</div>`;
-    return col;
-  }
-  items.forEach((it) => {
-    const row = document.createElement("div");
-    row.className = "topic-row";
-    const stats = it.stats || {};
-    let statHtml = "";
-    if (stats.asked && stats.asked > 0) {
-      const wr = stats.wrong_rate == null ? "" : `오답${Math.round(stats.wrong_rate * 100)}%`;
-      const cls = stats.wrong_rate >= 0.5 ? "warn" : (stats.asked > 0 ? "ok" : "zero");
-      statHtml = `<span class="stat ${cls}">${stats.asked}회·${wr || "응시0"}</span>`;
-    } else {
-      statHtml = `<span class="stat zero">미출제</span>`;
+async function submitAdminLogin() {
+  const pin = adminPinInput ? adminPinInput.value.trim() : "";
+  if (!pin) {
+    if (adminLoginError) {
+      adminLoginError.textContent = "PIN 번호를 입력해주세요.";
+      adminLoginError.style.display = "block";
     }
-    const name = it.name || "";
-    const sub  = withSection && it.section ? `<small style="color:#9ca3af;font-size:10px"> · ${escapeHTML(it.section)}</small>` : "";
-    row.innerHTML = `<span class="name">${escapeHTML(name)}${sub}</span>${statHtml}`;
-    inner.appendChild(row);
-  });
-  return col;
-}
-
-// === wrong notes (오답 카드) ===
-async function refreshWrong() {
-  if (!state.loggedIn) return;
-  try {
-    const data = await api(`/api/wrong/list?user_id=${encodeURIComponent(state.userId)}`);
-    state.wrongCache = {
-      items: Array.isArray(data.items) ? data.items : [],
-      topics: Array.isArray(data.topics) ? data.topics : [],
-    };
-    renderWrongNotes();
-    // 마스터리 위젯이 wrongCache.topics 를 사용하므로 위젯 재계산
-    try { refreshDashboard(); } catch (_) {}
-  } catch (e) { console.warn("wrong", e); }
-}
-
-function renderWrongNotes() {
-  const items = state.wrongCache?.items || [];
-  const topics = state.wrongCache?.topics || [];
-
-  // 상단 요약 위젯
-  const totalWrong = items.length;
-  const masteredTopics = topics.filter((t) => (t.level || 0) >= 5).length;
-  const inProgress = topics.filter((t) => (t.level || 0) > 0 && (t.level || 0) < 5).length;
-  $("#wrong-summary").innerHTML = `
-    <div class="ws-cell total"><b>${totalWrong}</b>오답 누적</div>
-    <div class="ws-cell master"><b>${masteredTopics}</b>마스터됨</div>
-    <div class="ws-cell in-progress"><b>${inProgress}</b>진행중</div>
-  `;
-
-  // 토픽 마스터리 (기존 #topics 자리 — 압축 표시)
-  const topicsBox = $("#topics");
-  topicsBox.innerHTML = "";
-  topics.slice(0, 5).forEach((t) => {
-    const div = document.createElement("div");
-    div.className = "topic";
-    div.innerHTML = `<span>${escapeHTML(t.topic_tag)}</span>
-      <span class="stars">${stars(t.level)} (${t.wrong_count})</span>`;
-    topicsBox.appendChild(div);
-  });
-
-  // 정렬
-  const sorted = items.slice();
-  if (state.wrongSort === "mastery") {
-    sorted.sort((a, b) => (a.level - b.level) || (b.wrong_count - a.wrong_count));
-  }
-  // (기본은 백엔드가 last_at desc 로 줌 — recent)
-
-  // 카드
-  const root = $("#wrong-list");
-  root.innerHTML = "";
-  if (sorted.length === 0) {
-    root.innerHTML = `<div class="hint" style="font-size:11px;color:#9ca3af;padding:6px 0">오답이 누적되면 여기에 카드로 표시됩니다.</div>`;
     return;
   }
-  sorted.forEach((it) => {
-    const card = document.createElement("div");
-    const lv = Math.max(1, Math.min(5, parseInt(it.level || 1, 10) || 1));
-    card.className = "wrong-card" + (lv >= 5 ? " mastered" : "");
-    const preview = (it.stem || "").slice(0, 120);
-    const more = it.stem && it.stem.length > 120 ? "…" : "";
-    const lastWrongDate = it.last_wrong_at
-      ? it.last_wrong_at.slice(5, 10)
-      : "최근";
-    card.innerHTML = `
-      <div class="stem-preview">${escapeHTML(preview)}${more}</div>
-      <div class="meta-row">
-        <span class="chip mastery m${lv}">마스터리 ${lv}/5</span>
-        ${it.topic_tag ? `<span class="chip topic">${escapeHTML(it.topic_tag)}</span>` : ""}
-        <span class="chip">${it.type === "mcq" ? "객관식" : "주관식"}</span>
-        <span class="chip">오답 ${it.wrong_count}회</span>
-        <span class="chip">${escapeHTML(lastWrongDate)}</span>
-      </div>
-      <div class="actions">
-        <button class="replay" title="해당 문제와 동일 토픽으로 즉시 재출제">↻ 다시 풀기</button>
-        <button class="similar" title="유사 문제 1개 출제 (LLM)">＋ 유사 문제</button>
-        <button class="explain" title="저장된 정답·해설 보기">📖 해설</button>
-        <button class="delete-mini" title="이 오답 노트에서 제거">🗑</button>
-      </div>
-    `;
-    card.querySelector(".replay").addEventListener("click", (ev) =>
-      replayWrongQuestion(it, ev)
-    );
-    card.querySelector(".similar").addEventListener("click", (ev) =>
-      similar(it.question_id, ev)
-    );
-    card.querySelector(".explain").addEventListener("click", (ev) =>
-      explainWrongQuestion(it, ev)
-    );
-    card.querySelector(".delete-mini").addEventListener("click", () =>
-      deleteWrong(it.question_id)
-    );
-    root.appendChild(card);
-  });
-}
 
-// "다시 풀기" — 백엔드에 단일-question 재출제 엔드포인트가 없으므로
-// /api/quiz/similar 로 동일 토픽·동일 원본 기반의 유사 문제 1개를 즉시 출제.
-// (백엔드에 GET /api/quiz/questions/{id} 또는 재시도 엔드포인트가 추가되면 그쪽으로 교체 권장)
-async function replayWrongQuestion(it, event) {
-  if (!state.loggedIn) return;
-  const trigger = event?.target?.closest("button.replay") || null;
-  // similar() 는 인라인 카운트다운을 자체 처리 — 그대로 위임
-  return similar(it.question_id, { target: trigger });
-}
-
-// 오답 카드의 "📖 해설" — board 영역에 단일 카드 렌더 후 explain 호출
-async function explainWrongQuestion(it, event) {
-  const btn = event?.target?.closest("button.explain");
-  if (btn) { btn.disabled = true; btn.textContent = "조회 중…"; }
   try {
-    const data = await api(
-      `/api/quiz/explain/${it.question_id}?user_id=${encodeURIComponent(state.userId)}`
-    );
-    // 보드에 임시 카드 한 장 띄우고 그 안에 feedback 렌더
-    const root = $("#questions");
-    $("#board-empty").style.display = "none";
-    $("#session-banner").hidden = true;
-    root.innerHTML = "";
-    const card = document.createElement("div");
-    card.className = "q-card attempted";
-    card.innerHTML = `
-      <div class="stem">📌 ${escapeHTML(it.stem)}${
-        it.topic_tag ? `<span class="topic-tag">${escapeHTML(it.topic_tag)}</span>` : ""
-      }</div>
-      <div class="hint" style="font-size:11px;color:#6b7280">약점 노트에서 열린 단일 카드 — 정답·해설 표시</div>
-    `;
-    root.appendChild(card);
-    // 문제 유형/보기 정보가 wrong-list 응답에 없어 q.choices 가 없음 → 정답 라벨만 텍스트로
-    renderFeedback(card, { type: it.type, choices: null }, data);
-  } catch (e) {
-    if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
-    else alert("해설 조회 실패: " + e.message);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "📖 해설"; }
-  }
-}
-
-async function practice() {
-  if (!state.loggedIn) { alert("먼저 로그인하세요."); return; }
-  const n = 3;
-  const styleStr = Array.from(state.selectedStyles).join(", ") || "기출";
-  const isPastexam = /(^|,\s*)기출(\s*,|$)/.test(styleStr);
-  const difficulty = $("#difficulty")?.value || "중";
-  const est = estimateGenSec(n, isPastexam, difficulty);
-  const handle = startGenProgress($("#practice-btn"), `약점 강화 출제 중 (${n}문항)`, est.sec);
-  let ok = false;
-  try {
-    const data = await api("/api/wrong/practice", {
+    const res = await fetch("/api/admin/login", {
       method: "POST",
-      body: JSON.stringify({ user_id: state.userId, n }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: pin })
     });
-    state.sessionId = data.session_id || null;
-    state.questions = data.questions;
-    state.answered = new Set();
-    renderSessionBanner(false);
-    renderQuestions(data.questions);
-    refreshAll();
-    ok = true;
-  } catch (e) {
-    if (e.status === 503) { alert("LLM 미연결: " + e.message); openAuthModal(); }
-    else alert("약점 강화 출제 실패: " + e.message);
-  } finally {
-    stopGenProgress(handle, est.mode, n, isPastexam, ok);
+
+    if (res.ok) {
+      const data = await res.json();
+      adminToken = data.token || "admin_logged_in";
+      sessionStorage.setItem("admin_token", adminToken);
+      if (adminLoginModal) adminLoginModal.style.display = "none";
+      revealAdminUI();
+      if (tabBtnAdmin) tabBtnAdmin.click();
+      showToast("🔓 관리자 모드로 로그인되었습니다.");
+    } else {
+      let msg = "PIN 번호가 일치하지 않습니다.";
+      if (res.status === 429) {
+        const wait = parseInt(res.headers.get("Retry-After") || "", 10);
+        msg = Number.isFinite(wait)
+          ? `로그인 시도가 너무 많습니다. ${Math.ceil(wait / 60)}분 후 다시 시도해주세요.`
+          : "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.";
+      }
+      if (adminLoginError) {
+        adminLoginError.textContent = msg;
+        adminLoginError.style.display = "block";
+      }
+    }
+  } catch (err) {
+    if (adminLoginError) {
+      adminLoginError.textContent = "서버와 통신할 수 없습니다. 잠시 후 다시 시도해주세요.";
+      adminLoginError.style.display = "block";
+    }
   }
 }
 
-async function deleteWrong(qid) {
-  if (!confirm("이 문제를 약점 노트에서 제거하고 데이터를 삭제할까요?")) return;
-  try {
-    await api(`/api/wrong/${qid}?user_id=${encodeURIComponent(state.userId)}`, { method: "DELETE" });
-    refreshAll();
-  } catch (e) { alert("삭제 실패: " + e.message); }
-}
-
-async function resetUser() {
-  if (!state.loggedIn) return;
-  if (!confirm(`정말 사용자 '${state.userId}' 의 모든 데이터(문서/회차/문제/약점)를 삭제할까요?`)) return;
-  try {
-    await api(`/api/user/${encodeURIComponent(state.userId)}`, { method: "DELETE" });
-    const remaining = loadKnownUsers().filter((t) => t !== state.userId);
-    localStorage.setItem(LS_TYPES, JSON.stringify(remaining));
-    logout();
-    alert("삭제 완료.");
-  } catch (e) { alert("삭제 실패: " + e.message); }
-}
-
-// === aggregate refresh ===
-async function refreshAll() {
-  if (!state.loggedIn) return;
-  await Promise.allSettled([
-    refreshTestTypeOptions(),
-    refreshTree(),
-    refreshDashboard(),
-    refreshWrong(),
-  ]);
-  if (state.testType) {
-    populateActiveDoc();
-    refreshScopeDashboard(false);
+function revealAdminUI() {
+  if (tabBtnAdmin) tabBtnAdmin.style.display = "inline-block";
+  if (btnAdminModalOpen) {
+    btnAdminModalOpen.textContent = "⚙️ 관리자 콘솔";
+    btnAdminModalOpen.classList.remove("btn-secondary");
+    btnAdminModalOpen.classList.add("btn-outline");
   }
 }
 
-// === util ===
-function escapeHTML(s) {
-  return String(s ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+function hideAdminUI() {
+  if (tabBtnAdmin) tabBtnAdmin.style.display = "none";
+  if (tabAdmin) tabAdmin.style.display = "none";
+  if (btnAdminModalOpen) {
+    btnAdminModalOpen.textContent = "🔒 관리자 모드";
+    btnAdminModalOpen.classList.remove("btn-outline");
+    btnAdminModalOpen.classList.add("btn-secondary");
+  }
 }

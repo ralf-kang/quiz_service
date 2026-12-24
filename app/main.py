@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
+from .startup_env import assert_required_env
 from .routers import admin, auth, quiz, upload, wrong
 from .services import auth as auth_svc, auto_gen as auto_gen_svc, llm as llm_svc
 
@@ -54,6 +56,12 @@ app.include_router(admin.router)
 
 # in-process 스케줄러 핸들 (startup/shutdown 사이에서 공유)
 _scheduler = None
+
+
+@app.on_event("startup")
+def _check_required_env() -> None:
+    """ADMIN_PIN 등 필수 값이 비었거나 옛 기본값이면 기동 중단 (값은 로그에 남기지 않음)."""
+    assert_required_env()
 
 
 @app.on_event("startup")
@@ -117,6 +125,14 @@ def _stop_auto_gen_scheduler() -> None:
         except Exception as e:  # noqa: BLE001
             logger.warning("auto_gen: scheduler shutdown error: %s", e)
         _scheduler = None
+
+
+@app.get("/api/version")
+def api_version():
+    return {
+        "version": os.environ.get("APP_VERSION", "dev"),
+        "updated": os.environ.get("APP_UPDATED", ""),
+    }
 
 
 @app.get("/health")
